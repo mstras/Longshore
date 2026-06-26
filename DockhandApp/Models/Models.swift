@@ -1,0 +1,332 @@
+import SwiftUI
+
+// MARK: - Server (a configured Dockhand instance)
+
+enum AuthMethod: String, Codable, CaseIterable, Identifiable {
+    case apiToken
+    case credentials
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .apiToken:    return "API Token"
+        case .credentials: return "Username & Password"
+        }
+    }
+}
+
+/// Non-secret metadata about a configured Dockhand server.
+/// The actual token / password is stored separately in the Keychain.
+struct Server: Identifiable, Codable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var urlString: String
+    var authMethod: AuthMethod = .apiToken
+    var username: String = ""
+    /// Allow self-signed / internal TLS certs (common on homelab setups).
+    var allowInsecureTLS: Bool = false
+    /// Selected environment id within Dockhand (multi-host). Empty = default/local.
+    var selectedEnvironmentID: String = ""
+
+    var baseURL: URL? { URL(string: urlString) }
+
+    var displayHost: String {
+        guard let host = baseURL?.host else { return urlString }
+        return host
+    }
+}
+
+// MARK: - Environment (a Docker host managed by Dockhand)
+
+struct DockerEnvironment: Identifiable, Codable, Hashable {
+    var id: String
+    var name: String
+    var status: String?
+    var type: String?     // local / hawser / tcp ...
+
+    var isOnline: Bool { (status ?? "").lowercased().contains("up") || (status ?? "").lowercased() == "online" }
+}
+
+// MARK: - Container
+
+enum ContainerState: String, Codable {
+    case running, paused, restarting, exited, created, dead, removing
+    case unknown
+
+    init(raw: String?) {
+        self = ContainerState(rawValue: (raw ?? "").lowercased()) ?? .unknown
+    }
+
+    var label: String { rawValue.capitalized }
+
+    var color: Color {
+        switch self {
+        case .running:                   return Theme.Color.running
+        case .paused, .restarting:       return Theme.Color.paused
+        case .dead, .removing:           return Theme.Color.error
+        case .exited, .created, .unknown: return Theme.Color.stopped
+        }
+    }
+
+    var isRunning: Bool { self == .running }
+}
+
+struct DockerContainer: Identifiable, Codable, Hashable {
+    var id: String
+    var names: [String]
+    var image: String
+    var stateRaw: String
+    var status: String?
+    var created: Date?
+    var ports: [PortMapping]?
+    var stackName: String?
+
+    var state: ContainerState { ContainerState(raw: stateRaw) }
+
+    var displayName: String {
+        let first = names.first ?? id
+        return first.hasPrefix("/") ? String(first.dropFirst()) : first
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id = "Id"
+        case names = "Names"
+        case image = "Image"
+        case stateRaw = "State"
+        case status = "Status"
+        case created = "Created"
+        case ports = "Ports"
+        case stackName = "stack"
+    }
+}
+
+struct PortMapping: Codable, Hashable, Identifiable {
+    var id: String { "\(privatePort)-\(publicPort ?? 0)-\(type ?? "")" }
+    var privatePort: Int
+    var publicPort: Int?
+    var type: String?
+
+    enum CodingKeys: String, CodingKey {
+        case privatePort = "PrivatePort"
+        case publicPort = "PublicPort"
+        case type = "Type"
+    }
+
+    var description: String {
+        if let pub = publicPort { return "\(pub):\(privatePort)/\(type ?? "tcp")" }
+        return "\(privatePort)/\(type ?? "tcp")"
+    }
+}
+
+// MARK: - Container actions
+
+enum ContainerAction: String, CaseIterable, Identifiable {
+    case start, stop, restart, pause, unpause, kill, remove
+    var id: String { rawValue }
+
+    var label: String { rawValue.capitalized }
+    var systemImage: String {
+        switch self {
+        case .start:   return "play.fill"
+        case .stop:    return "stop.fill"
+        case .restart: return "arrow.clockwise"
+        case .pause:   return "pause.fill"
+        case .unpause: return "play.fill"
+        case .kill:    return "bolt.fill"
+        case .remove:  return "trash.fill"
+        }
+    }
+    var isDestructive: Bool { self == .remove || self == .kill }
+}
+
+// MARK: - Container create / edit spec
+
+/// User-editable specification for creating (or recreating) a container.
+/// Maps loosely onto the Docker create payload; adjust `asPayload` to match
+/// Dockhand's exact schema if needed.
+struct ContainerSpec: Hashable {
+    var name: String = ""
+    var image: String = ""
+    var restartPolicy: RestartPolicy = .unlessStopped
+    var ports: [PortBinding] = []
+    var env: [EnvVar] = []
+    var volumes: [VolumeBinding] = []
+
+    enum RestartPolicy: String, CaseIterable, Identifiable, Codable {
+        case no, onFailure = "on-failure", always, unlessStopped = "unless-stopped"
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .no:            return "No"
+            case .onFailure:     return "On failure"
+            case .always:        return "Always"
+            case .unlessStopped: return "Unless stopped"
+            }
+        }
+    }
+
+    struct PortBinding: Identifiable, Hashable, Codable {
+        var id = UUID()
+        var host: String = ""
+        var container: String = ""
+        var proto: String = "tcp"
+    }
+    struct EnvVar: Identifiable, Hashable, Codable {
+        var id = UUID()
+        var key: String = ""
+        var value: String = ""
+    }
+    struct VolumeBinding: Identifiable, Hashable, Codable {
+        var id = UUID()
+        var source: String = ""
+        var target: String = ""
+    }
+
+    var isValid: Bool {
+        !image.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Build a Docker-style JSON payload. Centralised here so it can be matched
+    /// to Dockhand's real create endpoint without touching the UI.
+    func asPayload() -> [String: Any] {
+        var exposed: [String: Any] = [:]
+        var bindings: [String: Any] = [:]
+        for p in ports where !p.container.isEmpty {
+            let key = "\(p.container)/\(p.proto)"
+            exposed[key] = [:]
+            if !p.host.isEmpty { bindings[key] = [["HostPort": p.host]] }
+        }
+        let binds = volumes
+            .filter { !$0.source.isEmpty && !$0.target.isEmpty }
+            .map { "\($0.source):\($0.target)" }
+        let envList = env.filter { !$0.key.isEmpty }.map { "\($0.key)=\($0.value)" }
+
+        return [
+            "name": name,
+            "Image": image,
+            "Env": envList,
+            "ExposedPorts": exposed,
+            "HostConfig": [
+                "RestartPolicy": ["Name": restartPolicy.rawValue],
+                "PortBindings": bindings,
+                "Binds": binds
+            ]
+        ]
+    }
+}
+
+// MARK: - Stats
+
+struct ContainerStats: Codable, Hashable {
+    var cpuPercent: Double
+    var memUsageBytes: Double
+    var memLimitBytes: Double
+
+    var memPercent: Double {
+        memLimitBytes > 0 ? (memUsageBytes / memLimitBytes) : 0
+    }
+}
+
+// MARK: - System info / dashboard
+
+struct SystemInfo: Codable, Hashable {
+    var containersRunning: Int
+    var containersStopped: Int
+    var imagesCount: Int
+    var cpuCount: Int
+    var memTotalBytes: Double
+    var dockerVersion: String?
+    var osName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case containersRunning = "ContainersRunning"
+        case containersStopped = "ContainersStopped"
+        case imagesCount = "Images"
+        case cpuCount = "NCPU"
+        case memTotalBytes = "MemTotal"
+        case dockerVersion = "ServerVersion"
+        case osName = "OperatingSystem"
+    }
+}
+
+// MARK: - Image / Volume / Network
+
+struct DockerImage: Identifiable, Codable, Hashable {
+    var id: String
+    var repoTags: [String]?
+    var sizeBytes: Double
+    var created: Date?
+
+    var displayTag: String { repoTags?.first(where: { $0 != "<none>:<none>" }) ?? "<none>" }
+
+    enum CodingKeys: String, CodingKey {
+        case id = "Id"
+        case repoTags = "RepoTags"
+        case sizeBytes = "Size"
+        case created = "Created"
+    }
+}
+
+struct DockerVolume: Identifiable, Codable, Hashable {
+    var name: String
+    var driver: String?
+    var mountpoint: String?
+    var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name = "Name"
+        case driver = "Driver"
+        case mountpoint = "Mountpoint"
+    }
+}
+
+struct DockerNetwork: Identifiable, Codable, Hashable {
+    var id: String
+    var name: String
+    var driver: String?
+    var scope: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id = "Id"
+        case name = "Name"
+        case driver = "Driver"
+        case scope = "Scope"
+    }
+}
+
+// MARK: - Stack (Compose)
+
+struct ComposeStack: Identifiable, Codable, Hashable {
+    var id: String
+    var name: String
+    var statusRaw: String?
+    var serviceCount: Int?
+
+    var state: ContainerState {
+        switch (statusRaw ?? "").lowercased() {
+        case let s where s.contains("run") || s.contains("active") || s == "1": return .running
+        case let s where s.contains("partial"): return .paused
+        default: return .exited
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case statusRaw = "status"
+        case serviceCount = "serviceCount"
+    }
+}
+
+// MARK: - Formatting helpers
+
+enum Format {
+    static func bytes(_ value: Double) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var v = value, i = 0
+        while v >= 1024 && i < units.count - 1 { v /= 1024; i += 1 }
+        return String(format: i == 0 ? "%.0f %@" : "%.1f %@", v, units[i])
+    }
+
+    static func percent(_ fraction: Double) -> String {
+        String(format: "%.0f%%", fraction * 100)
+    }
+}

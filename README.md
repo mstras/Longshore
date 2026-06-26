@@ -1,2 +1,116 @@
-# DHNative
-Dockhand Native IOS App
+# Dockhand for iOS
+
+A native **SwiftUI** (iOS 17+) client for [Dockhand](https://dockhand.pro), built in the
+spirit of the *Yomo: Docker & Portainer* app — server-at-a-glance dashboards, full
+container lifecycle controls, live logs, stacks, images, and resources, all native on iPhone/iPad.
+
+This is an **independent, third-party client**. It is not affiliated with or endorsed by the
+Dockhand project. It talks to your own self-hosted Dockhand instance over its REST/WebSocket API.
+
+---
+
+## What's inside
+
+| Area | Feature |
+|------|---------|
+| **Servers** | Add/edit multiple Dockhand servers, API-token or username/password auth, self-signed TLS toggle, secrets stored in the **Keychain**, connection test |
+| **Dashboard** | Running/total containers, image count, CPU count, memory, Docker/OS version, recent containers |
+| **Containers** | Searchable + filterable list, swipe to start/stop/restart, status colour rail |
+| **Container detail** | Live CPU/memory polling, actions (start, stop, restart, pause, unpause, kill, remove) with confirmation, ports, stack |
+| **Terminal / exec** | Interactive shell session over WebSocket (`/bin/sh`, `bash`, `ash`), input echo, demo shell offline |
+| **Create / recreate** | Form to run a new container — image, name, restart policy, port mappings, env vars, volume binds; "Duplicate / Recreate" prefills from an existing container |
+| **Logs** | Live WebSocket streaming, level filter (info/debug/warn/error/fatal/trace), colourised, autoscroll |
+| **Stacks** | Compose stack list with start/stop |
+| **Images / Volumes / Networks** | Browse with sizes, drivers, mountpoints |
+| **Multi-environment** | Switch between Dockhand environments (e.g. local + Hawser hosts) |
+| **Widgets** | Home-screen widget (small + medium) showing running count and top containers; Control Center widget (iOS 18+) that opens the app. Fed by an App Group snapshot the app writes on refresh |
+| **Demo mode** | Explore the whole app with bundled sample data — no server required |
+
+---
+
+## Building
+
+You need **Xcode 15+** on a Mac. Two ways to open it:
+
+### Option A — XcodeGen (recommended)
+```bash
+brew install xcodegen          # if you don't have it
+cd DockhandiOS
+xcodegen generate              # creates Dockhand.xcodeproj
+open Dockhand.xcodeproj
+```
+Select a simulator or your device, set your signing team, and run.
+
+### Option B — Manual project
+1. In Xcode: **File ▸ New ▸ Project ▸ iOS App** (SwiftUI, name it `Dockhand`).
+2. Delete the auto-generated `ContentView.swift` and `DockhandApp.swift`.
+3. Drag the entire `DockhandApp` folder **and** the top-level `Shared` folder into the project (✔ *Copy items*, ✔ *Create groups*).
+4. In target settings, set **Info.plist** to `DockhandApp/Resources/Info.plist`,
+   and confirm the asset catalog's **AccentColor** / **AppIcon** are picked up.
+5. Deployment target **iOS 17.0**. Build & run.
+
+#### Adding the widgets (manual)
+1. **File ▸ New ▸ Target ▸ Widget Extension**, name it `DockhandWidgets`.
+2. Replace its generated files with the ones in the `DockhandWidgets` folder, and add the `Shared` folder to the **widget target's** membership too (the snapshot bridge is shared by both).
+3. On **both** the app and widget targets: **Signing & Capabilities ▸ + App Group**, and enable `group.pro.dockhand.ios` (or change the id in `Shared/WidgetShared.swift` → `WidgetBridge.appGroup` and both `.entitlements` files to match).
+
+> The widgets read a small snapshot the app writes to the shared App Group after each dashboard refresh — no credentials live in the widget process.
+
+> First launch shows a welcome screen — tap **Explore Demo** to see it working immediately,
+> or **Add a Server** to connect to your Dockhand instance.
+
+---
+
+## ⚙️ Adapting to the real Dockhand API (read this)
+
+Dockhand's site blocks automated access, so the exact REST route names could not be verified
+while building this. **Every endpoint path lives in one place** so you can align them in minutes:
+
+➡️ `DockhandApp/Networking/APIClient.swift` → the `Endpoint` struct.
+
+To find the real paths, open the Dockhand **web UI** in a desktop browser, open
+**DevTools ▸ Network**, and watch the XHR/fetch + WebSocket requests as you click around
+(view containers, open logs, etc.). Then update the matching `Endpoint.*` factory methods.
+
+Things most likely to need a tweak:
+- **Auth header**: the client sends both `Authorization: Bearer <token>` and `X-Api-Key: <token>`. Keep whichever Dockhand expects.
+- **Login payload / token field**: `authenticate()` reads `token` / `accessToken` / `jwt` from the login response — adjust if Dockhand names it differently.
+- **Environment IDs**: the default is `local`; set a server's *Environment ID* in the add-server form, or switch from the **More ▸ Environment** list.
+- **JSON shapes**: models in `Models/Models.swift` use Docker-style `CodingKeys` (capitalised). If Dockhand returns camelCase, adjust the `CodingKeys` for that model only.
+- **Logs WebSocket**: see `Endpoint.logsWebSocketPath` + `LogStream.swift`.
+- **Exec / terminal WebSocket**: `Endpoint.execWebSocketPath` + `ExecStream.swift`. The send/receive frame shape is assumed to be `{ "type": "stdin", "data": "…" }` / `{ "data": "…" }` — change `ExecStream.sendRaw`/`handleIncoming` to match Dockhand's protocol.
+- **Create container**: `Endpoint.createContainer` + `ContainerSpec.asPayload()` in `Models.swift` build a Docker-style create body — adjust the payload to Dockhand's schema if it differs.
+
+The decoder already tries both Unix-epoch and ISO-8601 dates, and the networking layer
+surfaces clear errors, so mismatches show up as readable messages rather than silent failures.
+
+---
+
+## Project structure
+```
+DockhandApp/
+├── App/            DockhandApp (entry), RootView, AppState
+├── DesignSystem/   Theme + reusable components (Card, StatusBadge, MetricTile…)
+├── Models/         Codable models + ContainerSpec + formatting helpers
+├── Networking/     APIClient (+ Endpoint, APIError), LogStream, ExecStream (WebSocket)
+├── Storage/        KeychainStore, ServerStore
+├── Shared/         SampleData (demo + previews)
+├── Features/
+│   ├── Servers/    Add/edit + server switcher
+│   ├── Dashboard/  Overview (writes widget snapshot)
+│   ├── Containers/ List, detail, logs, terminal, create/recreate
+│   ├── Stacks/     Compose stacks
+│   ├── Images/     Image browser
+│   ├── Resources/  Volumes + networks
+│   └── Settings/   More tab + About
+└── Resources/      Info.plist, entitlements, Assets.xcassets
+
+Shared/             WidgetShared — snapshot model + App Group bridge (app + widget)
+DockhandWidgets/    WidgetBundle, home-screen status widget, Control Center widget
+```
+
+## Notes & next steps
+- Architecture is plain SwiftUI + `@Observable` view models, no third-party dependencies.
+- Already modeled on Yomo: live logs, **interactive terminal (exec)**, **container create / recreate**, and **WidgetKit** home-screen + Control Center widgets.
+- Further extensions: **Live Activities** for long-running image pulls, image pull/prune actions, and stack YAML editing.
+- TLS bypass is strictly opt-in per server and intended only for trusted internal networks.
