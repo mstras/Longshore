@@ -9,6 +9,34 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
 
 ---
 
+## Screenshots
+
+> Rendered from the actual UI as vector mockups (demo-mode data).
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/dashboard.svg" width="200"><br><sub>Dashboard</sub></td>
+    <td align="center"><img src="screenshots/containers.svg" width="200"><br><sub>Containers</sub></td>
+    <td align="center"><img src="screenshots/detail.svg" width="200"><br><sub>Container detail</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/terminal.svg" width="200"><br><sub>Terminal / exec</sub></td>
+    <td align="center"><img src="screenshots/new-container.svg" width="200"><br><sub>Create / recreate</sub></td>
+    <td align="center"><img src="screenshots/logs.svg" width="200"><br><sub>Live logs</sub></td>
+  </tr>
+</table>
+
+**Widgets**
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/widgets.svg" width="420"><br><sub>Home screen — small &amp; medium</sub></td>
+    <td align="center"><img src="screenshots/control-center.svg" width="130"><br><sub>Control Center (iOS 18)</sub></td>
+  </tr>
+</table>
+
+---
+
 ## What's inside
 
 | Area | Feature |
