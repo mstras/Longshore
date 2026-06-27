@@ -5,6 +5,7 @@ import SwiftUI
 final class DashboardModel {
     var info: SystemInfo?
     var containers: [DockerContainer] = []
+    var usage: HostUsage?
     var isLoading = false
     var errorMessage: String?
 
@@ -12,10 +13,11 @@ final class DashboardModel {
         isLoading = true
         errorMessage = nil
         do {
-            async let info = client.systemInfo()
-            async let containers = client.containers()
-            self.info = try await info
-            self.containers = try await containers
+            let conts = try await client.containers()
+            self.containers = conts
+            self.info = try await client.systemInfo()
+            let runningIDs = conts.filter { $0.state.isRunning }.map(\.id)
+            self.usage = try? await client.hostUsage(running: runningIDs)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -38,6 +40,9 @@ struct DashboardView: View {
                         ErrorBanner(message: error)
                     }
                     metricsGrid
+                    if let usage = model.usage, usage.memTotalBytes > 0 || usage.cpuPercent > 0 {
+                        usageCard(usage)
+                    }
                     if let info = model.info {
                         systemCard(info)
                     }
@@ -74,6 +79,31 @@ struct DashboardView: View {
                        systemImage: "opticaldisc.fill", tint: .purple)
             MetricTile(title: "CPUs", value: "\(model.info?.cpuCount ?? 0)",
                        systemImage: "cpu.fill", tint: .orange)
+        }
+    }
+
+    private func usageCard(_ usage: HostUsage) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                Text("Live Usage").font(.headline)
+                usageRow("CPU",
+                         Format.percent(usage.cpuFraction(cpuCount: model.info?.cpuCount ?? 1)),
+                         usage.cpuFraction(cpuCount: model.info?.cpuCount ?? 1), .orange)
+                usageRow("Memory",
+                         "\(Format.bytes(usage.memUsedBytes)) / \(Format.bytes(usage.memTotalBytes))",
+                         usage.memFraction, Theme.Color.accent)
+            }
+        }
+    }
+
+    private func usageRow(_ label: String, _ value: String, _ fraction: Double, _ tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label).font(.subheadline.weight(.medium))
+                Spacer()
+                Text(value).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            UsageBar(fraction: fraction, tint: tint)
         }
     }
 

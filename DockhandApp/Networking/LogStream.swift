@@ -27,9 +27,15 @@ struct LogLine: Identifiable, Hashable {
     let text: String
 }
 
-/// Streams container logs over a WebSocket. Falls back to demo lines when in demo mode.
-/// Not `@MainActor`: it's created from a non-isolated factory on `APIClient`.
-/// All observable-state mutations hop to the main actor internally.
+/// Streams container logs over Server-Sent Events (SSE).
+///
+/// Dockhand serves logs as an HTTP `text/event-stream` (not a WebSocket) at
+/// `/api/containers/{id}/logs?env=N&follow=true`, using Docker's logs API with
+/// `follow=true`. We consume it with `URLSession.bytes(for:)` and parse the
+/// `data:` lines. The session cookie is sent automatically for auth.
+///
+/// Not `@MainActor`: created from a non-isolated factory on `APIClient`.
+/// Observable-state mutations hop to the main actor internally.
 @Observable
 final class LogStream: @unchecked Sendable {
     private let server: Server
@@ -38,7 +44,8 @@ final class LogStream: @unchecked Sendable {
     private let token: String?
     private let isDemo: Bool
 
-    private var task: URLSessionWebSocketTask?
+    private let session: URLSession
+    private var streamTask: Task<Void, Never>?
     private var demoTimer: Timer?
 
     var lines: [LogLine] = []
@@ -51,52 +58,89 @@ final class LogStream: @unchecked Sendable {
         self.env = env
         self.token = token
         self.isDemo = demo
+
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 0          // streaming: no request timeout
+        config.timeoutIntervalForResource = 0
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        config.httpCookieStorage = .shared
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        if server.allowInsecureTLS {
+            self.session = URLSession(configuration: config, delegate: InsecureTLSDelegate(), delegateQueue: nil)
+        } else {
+            self.session = URLSession(configuration: config)
+        }
     }
 
-    private var webSocketURL: URL? {
+    /// HTTP(S) URL for the SSE stream (note: http/https, not ws/wss).
+    private var streamURL: URL? {
         guard let base = server.baseURL,
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
-        comps.scheme = (comps.scheme == "https") ? "wss" : "ws"
-        comps.path = path
-        comps.queryItems = [URLQueryItem(name: "env", value: env)]
+        comps.path = (comps.path.hasSuffix("/") ? String(comps.path.dropLast()) : comps.path) + path
+        comps.queryItems = [
+            URLQueryItem(name: "env", value: env),
+            URLQueryItem(name: "follow", value: "true"),
+            URLQueryItem(name: "tail", value: "200")
+        ]
         return comps.url
     }
 
     func start() {
         guard !isDemo else { startDemo(); return }
-        guard let url = webSocketURL else {
+        guard let url = streamURL else {
             errorMessage = "Invalid log stream URL."
             return
         }
         var request = URLRequest(url: url)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        let ws = URLSession.shared.webSocketTask(with: request)
-        self.task = ws
-        ws.resume()
         isConnected = true
-        receive()
+        streamTask = Task { [weak self] in await self?.consume(request) }
     }
 
-    private func receive() {
-        task?.receive { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                switch result {
-                case .success(let message):
-                    switch message {
-                    case .string(let text): self.append(text)
-                    case .data(let data):   self.append(String(data: data, encoding: .utf8) ?? "")
-                    @unknown default: break
-                    }
-                    self.receive()
-                case .failure(let error):
+    private func consume(_ request: URLRequest) async {
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                await MainActor.run {
+                    self.isConnected = false
+                    self.errorMessage = http.statusCode == 401 || http.statusCode == 403
+                        ? "Not authorized to view logs."
+                        : "Log stream failed (\(http.statusCode))."
+                }
+                return
+            }
+            for try await raw in bytes.lines {
+                if Task.isCancelled { break }
+                guard let payload = Self.ssePayload(raw) else { continue }
+                await MainActor.run { self.append(payload) }
+            }
+        } catch {
+            if !Task.isCancelled {
+                await MainActor.run {
                     self.isConnected = false
                     self.errorMessage = error.localizedDescription
                 }
             }
         }
+    }
+
+    /// Extracts the text from an SSE line. Handles `data: <text>` frames and
+    /// JSON payloads like `{"line":"…"}` / `{"message":"…"}`; ignores
+    /// `event:` / `id:` / comment / blank lines.
+    private static func ssePayload(_ line: String) -> String? {
+        guard line.hasPrefix("data:") else { return nil }
+        let body = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+        if body.isEmpty { return nil }
+        if body.hasPrefix("{"), let data = body.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return (obj["line"] ?? obj["message"] ?? obj["log"] ?? obj["text"]) as? String ?? body
+        }
+        return body
     }
 
     private func append(_ text: String) {
@@ -107,8 +151,8 @@ final class LogStream: @unchecked Sendable {
     }
 
     func stop() {
-        task?.cancel(with: .goingAway, reason: nil)
-        task = nil
+        streamTask?.cancel()
+        streamTask = nil
         demoTimer?.invalidate()
         demoTimer = nil
         isConnected = false

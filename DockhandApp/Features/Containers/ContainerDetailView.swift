@@ -34,6 +34,17 @@ final class ContainerDetailModel {
             statusMessage = error.localizedDescription
         }
     }
+
+    func update(id: String, client: APIClient) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await client.updateContainer(id: id)
+            statusMessage = "Update started."
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
 }
 
 struct ContainerDetailView: View {
@@ -50,6 +61,17 @@ struct ContainerDetailView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
                 header
                 if let stats = model.stats { statsCard(stats) }
+                if container.updateAvailable {
+                    Button {
+                        Task { await runUpdate() }
+                    } label: {
+                        Label("Update available — pull & recreate", systemImage: "arrow.down.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(model.isBusy)
+                }
                 actionsCard
                 detailsCard
                 NavigationLink {
@@ -214,5 +236,10 @@ struct ContainerDetailView: View {
         await model.perform(action, id: container.id, client: client)
         confirmingAction = nil
         if action == .remove { dismiss() }
+    }
+
+    private func runUpdate() async {
+        guard let client = appState.client else { return }
+        await model.update(id: container.id, client: client)
     }
 }

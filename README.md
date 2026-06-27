@@ -42,7 +42,8 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
 | Area | Feature |
 |------|---------|
 | **Servers** | Add/edit multiple Dockhand servers, API-token or username/password auth, self-signed TLS toggle, secrets stored in the **Keychain**, connection test |
-| **Dashboard** | Running/total containers, image count, CPU count, memory, Docker/OS version, recent containers |
+| **Dashboard** | Running/total containers, image count, CPU count, memory, Docker/OS version, recent containers, plus a **live CPU/memory usage** card aggregated from container stats |
+| **Updates** | "Check for updates" button, an **update-available** badge on affected containers, and one-tap **update all** or update a single container (from the list, swipe action, or detail screen) |
 | **Containers** | Searchable + filterable list, swipe to start/stop/restart, status colour rail |
 | **Container detail** | Live CPU/memory polling, actions (start, stop, restart, pause, unpause, kill, remove) with confirmation, ports, stack |
 | **Terminal / exec** | Interactive shell session over WebSocket (`/bin/sh`, `bash`, `ash`), input echo, demo shell offline |
@@ -102,6 +103,8 @@ The networking layer is aligned to Dockhand's documented REST API
 Everything routable lives in the `Endpoint` struct in `APIClient.swift`. Confirmed endpoints: containers list/create (`/api/containers`), lifecycle via `PATCH /api/containers/{id}/{action}`, remove via `DELETE /api/containers/{id}`, stats (`/api/containers/{id}/stats`), images/volumes/networks/stacks lists, stack start/stop by **name** (`/api/stacks/{name}/start`), and the terminal WebSocket (`/api/containers/{id}/terminal`).
 
 A few paths aren't individually documented (system info, the log/terminal WS frame format); these follow the same `?env=` pattern and are best-effort. If a specific screen shows "Couldn't read the server response," open the Dockhand web UI's DevTools → Network tab, compare the real JSON, and tweak the matching model's `CodingKeys` — the container and stats decoders already accept both Docker-native (`Id`/`Names`) and Dockhand-shaped (`id`/`name`) responses.
+
+**Live usage** on the dashboard is aggregated from the documented per-container stats (`/api/containers/{id}/stats`), summing CPU% and memory — no reliance on an undocumented host-metrics shape. **Updates**: the "update available" flag is read from the container list (keys `updateAvailable`/`hasUpdate`/`update`); the check / update-one / update-all actions post to `/api/containers/check-updates`, `/api/containers/{id}/update`, and `/api/containers/update`. Those three action paths follow Dockhand's conventions but aren't spelled out in the public API docs, so if updates misbehave, confirm them in DevTools and adjust the `Endpoint.checkUpdates` / `updateContainer` / `updateAll` factories.
 
 The decoder tries both Unix-epoch and ISO-8601 dates, and the networking layer surfaces clear errors (including a friendly message for the login rate-limit), so mismatches show up as readable messages rather than silent failures.
 

@@ -72,6 +72,16 @@ struct Endpoint {
         .init(path: "/api/stacks/\(name)/\(start ? "start" : "stop")", method: "POST", query: env(e))
     }
 
+    /// Per-environment live metrics (documented at /api/dashboard/metrics/{envId}).
+    static func dashboardMetrics(_ e: String) -> Endpoint { .init(path: "/api/dashboard/metrics/\(e)", method: "GET") }
+
+    // Image-update endpoints. Dockhand surfaces an "update available" badge and a
+    // batch-update flow; the exact REST paths aren't in the public API docs, so
+    // these follow Dockhand's conventions and are the place to adjust if needed.
+    static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
+    static func updateContainer(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(id)/update", method: "POST", query: env(e)) }
+    static func updateAll(_ e: String) -> Endpoint { .init(path: "/api/containers/update", method: "POST", query: env(e)) }
+
     /// SSE/WebSocket path for live container logs (relative to host).
     static func logsWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(id)/logs" }
     /// WebSocket path for the interactive terminal session.
@@ -257,6 +267,47 @@ final class APIClient: @unchecked Sendable {
         try await send(.stackAction(environmentID, id, start: running))
     }
 
+    // MARK: Live host usage
+
+    /// Aggregates CPU% and memory from the documented per-container stats.
+    /// `running` are the ids of running containers to sample.
+    func hostUsage(running: [String]) async throws -> HostUsage {
+        if isDemo {
+            return HostUsage(cpuPercent: 73, memUsedBytes: 6.2 * 1_073_741_824, memTotalBytes: 16 * 1_073_741_824)
+        }
+        var cpu = 0.0, memUsed = 0.0, memTotal = 0.0
+        try await withThrowingTaskGroup(of: ContainerStats?.self) { group in
+            for id in running {
+                group.addTask { try? await self.stats(for: id) }
+            }
+            for try await s in group {
+                guard let s else { continue }
+                cpu += s.cpuPercent
+                memUsed += s.memUsageBytes
+                memTotal = max(memTotal, s.memLimitBytes)   // Docker reports host RAM when unconstrained
+            }
+        }
+        return HostUsage(cpuPercent: cpu, memUsedBytes: memUsed, memTotalBytes: memTotal)
+    }
+
+    // MARK: Updates
+
+    /// Asks Dockhand to re-check registries for newer images.
+    func checkForUpdates() async throws {
+        if isDemo { return }
+        try await send(.checkUpdates(environmentID))
+    }
+
+    func updateContainer(id: String) async throws {
+        if isDemo { return }
+        try await send(.updateContainer(environmentID, id))
+    }
+
+    func updateAllContainers() async throws {
+        if isDemo { return }
+        try await send(.updateAll(environmentID))
+    }
+
     // MARK: Create
 
     @discardableResult
@@ -291,7 +342,7 @@ final class APIClient: @unchecked Sendable {
 
 // MARK: - Insecure TLS (opt-in, for self-signed homelab certs)
 
-private final class InsecureTLSDelegate: NSObject, URLSessionDelegate {
+final class InsecureTLSDelegate: NSObject, URLSessionDelegate {
     func urlSession(_ session: URLSession,
                     didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {

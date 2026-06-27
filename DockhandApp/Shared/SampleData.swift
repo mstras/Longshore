@@ -22,12 +22,12 @@ enum SampleData {
 
     static let containers: [DockerContainer] = [
         c("a1b2c3", "ocis", "owncloud/ocis:latest", "running", "Up 3 days (healthy)", stack: "owncloud",
-          ports: [.init(privatePort: 9200, publicPort: 9200, type: "tcp")]),
+          ports: [.init(privatePort: 9200, publicPort: 9200, type: "tcp")], update: true),
         c("d4e5f6", "notesnook-sync", "streetwriters/notesnook-sync:latest", "running", "Up 6 hours", stack: "notesnook",
           ports: [.init(privatePort: 5264, publicPort: 5264, type: "tcp")]),
         c("99aa11", "mongodb", "mongo:7", "running", "Up 6 hours", stack: "notesnook"),
         c("77bb22", "minio", "minio/minio:latest", "running", "Up 6 hours", stack: "notesnook",
-          ports: [.init(privatePort: 9000, publicPort: 9000, type: "tcp")]),
+          ports: [.init(privatePort: 9000, publicPort: 9000, type: "tcp")], update: true),
         c("33cc44", "traefik", "traefik:v3.1", "running", "Up 12 days", stack: "edge",
           ports: [.init(privatePort: 443, publicPort: 443, type: "tcp"),
                   .init(privatePort: 80,  publicPort: 80,  type: "tcp")]),
@@ -78,10 +78,10 @@ enum SampleData {
 
     // helpers
     private static func c(_ id: String, _ name: String, _ image: String, _ state: String, _ status: String,
-                          stack: String? = nil, ports: [PortMapping]? = nil) -> DockerContainer {
+                          stack: String? = nil, ports: [PortMapping]? = nil, update: Bool = false) -> DockerContainer {
         DockerContainer(id: id, names: ["/\(name)"], image: image, stateRaw: state,
                         status: status, created: Date().addingTimeInterval(-86_400),
-                        ports: ports, stackName: stack)
+                        ports: ports, stackName: stack, updateAvailable: update)
     }
 
     private static func i(_ id: String, _ tags: [String], _ size: Double) -> DockerImage {

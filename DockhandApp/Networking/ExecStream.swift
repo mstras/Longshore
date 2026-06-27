@@ -24,6 +24,7 @@ final class ExecStream: @unchecked Sendable {
     private let token: String?
     private let isDemo: Bool
 
+    private let session: URLSession
     private var task: URLSessionWebSocketTask?
 
     var lines: [TerminalLine] = []
@@ -36,6 +37,16 @@ final class ExecStream: @unchecked Sendable {
         self.env = env
         self.token = token
         self.isDemo = demo
+
+        let config = URLSessionConfiguration.default
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        config.httpCookieStorage = .shared
+        if server.allowInsecureTLS {
+            self.session = URLSession(configuration: config, delegate: InsecureTLSDelegate(), delegateQueue: nil)
+        } else {
+            self.session = URLSession(configuration: config)
+        }
     }
 
     private var webSocketURL: URL? {
@@ -59,7 +70,7 @@ final class ExecStream: @unchecked Sendable {
         if let token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        let ws = URLSession.shared.webSocketTask(with: request)
+        let ws = session.webSocketTask(with: request)
         self.task = ws
         ws.resume()
         isConnected = true

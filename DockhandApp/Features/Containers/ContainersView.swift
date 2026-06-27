@@ -32,6 +32,50 @@ final class ContainersModel {
         }
     }
 
+    var isCheckingUpdates = false
+    var isUpdating = false
+    var statusMessage: String?
+
+    var updatesAvailableCount: Int { containers.filter { $0.updateAvailable }.count }
+
+    func checkUpdates(_ client: APIClient) async {
+        isCheckingUpdates = true
+        defer { isCheckingUpdates = false }
+        do {
+            try await client.checkForUpdates()
+            await load(client)
+            statusMessage = updatesAvailableCount == 0
+                ? "Everything is up to date."
+                : "\(updatesAvailableCount) update\(updatesAvailableCount == 1 ? "" : "s") available."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func update(_ container: DockerContainer, client: APIClient) async {
+        isUpdating = true
+        defer { isUpdating = false }
+        do {
+            try await client.updateContainer(id: container.id)
+            await load(client)
+            statusMessage = "\(container.displayName) updated."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func updateAll(_ client: APIClient) async {
+        isUpdating = true
+        defer { isUpdating = false }
+        do {
+            try await client.updateAllContainers()
+            await load(client)
+            statusMessage = "Containers updated."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     var filtered: [DockerContainer] {
         containers.filter { c in
             let matchesFilter: Bool
@@ -62,6 +106,11 @@ struct ContainersView: View {
                                    systemImage: "shippingbox")
                 } else {
                     List {
+                        if model.updatesAvailableCount > 0 {
+                            updateAllBanner
+                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                                .listRowSeparator(.hidden)
+                        }
                         ForEach(model.filtered) { container in
                             NavigationLink {
                                 ContainerDetailView(container: container)
@@ -74,6 +123,12 @@ struct ContainersView: View {
                                         Task { await act(.start, container) }
                                     } label: { Label("Start", systemImage: "play.fill") }
                                     .tint(Theme.Color.running)
+                                }
+                                if container.updateAvailable {
+                                    Button {
+                                        Task { await runUpdate(container) }
+                                    } label: { Label("Update", systemImage: "arrow.down.circle") }
+                                    .tint(Theme.Color.accent)
                                 }
                             }
                             .swipeActions(edge: .trailing) {
@@ -101,22 +156,87 @@ struct ContainersView: View {
                     .pickerStyle(.menu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingCreate = true
-                    } label: { Image(systemName: "plus") }
+                    HStack(spacing: Theme.Spacing.lg) {
+                        Button {
+                            Task { await checkUpdates() }
+                        } label: {
+                            if model.isCheckingUpdates {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                        .disabled(model.isCheckingUpdates)
+                        Button {
+                            showingCreate = true
+                        } label: { Image(systemName: "plus") }
+                    }
                 }
             }
             .sheet(isPresented: $showingCreate) {
                 CreateContainerView { Task { await reload() } }
+            }
+            .overlay(alignment: .bottom) {
+                if let msg = model.statusMessage {
+                    Text(msg)
+                        .font(.footnote)
+                        .padding(Theme.Spacing.md)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding()
+                        .task {
+                            try? await Task.sleep(for: .seconds(2.5))
+                            model.statusMessage = nil
+                        }
+                }
             }
             .refreshable { await reload() }
             .task { await reload() }
         }
     }
 
+    private var updateAllBanner: some View {
+        HStack(spacing: Theme.Spacing.md) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(Theme.Color.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(model.updatesAvailableCount) update\(model.updatesAvailableCount == 1 ? "" : "s") available")
+                    .font(.subheadline.weight(.medium))
+                Text("Pull the latest images and recreate.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                Task { await runUpdateAll() }
+            } label: {
+                if model.isUpdating { ProgressView() } else { Text("Update all") }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(model.isUpdating)
+        }
+        .padding(Theme.Spacing.md)
+        .background(Theme.Color.accent.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+    }
+
     private func reload() async {
         guard let client = appState.client else { return }
         await model.load(client)
+    }
+
+    private func checkUpdates() async {
+        guard let client = appState.client else { return }
+        await model.checkUpdates(client)
+    }
+
+    private func runUpdate(_ container: DockerContainer) async {
+        guard let client = appState.client else { return }
+        await model.update(container, client: client)
+    }
+
+    private func runUpdateAll() async {
+        guard let client = appState.client else { return }
+        await model.updateAll(client)
     }
 
     private func act(_ action: ContainerAction, _ container: DockerContainer) async {
@@ -151,6 +271,15 @@ struct ContainerRow: View {
                         Label(stack, systemImage: "square.stack.3d.up")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
+                    }
+                    if container.updateAvailable {
+                        Text("Update")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Theme.Color.accent.opacity(0.18))
+                            .foregroundStyle(Theme.Color.accent)
+                            .clipShape(Capsule())
                     }
                 }
             }

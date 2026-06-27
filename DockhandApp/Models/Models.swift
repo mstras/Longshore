@@ -79,6 +79,8 @@ struct DockerContainer: Identifiable, Codable, Hashable {
     var created: Date?
     var ports: [PortMapping]?
     var stackName: String?
+    /// True when Dockhand has detected a newer image for this container.
+    var updateAvailable: Bool = false
 
     var state: ContainerState { ContainerState(raw: stateRaw) }
 
@@ -132,6 +134,15 @@ extension DockerContainer {
         self.ports = (try? c.decode([PortMapping].self, forKey: AnyKey("Ports")))
             ?? (try? c.decode([PortMapping].self, forKey: AnyKey("ports")))
         self.stackName = str(["stack", "stackName", "project"])
+        if let b = try? c.decode(Bool.self, forKey: AnyKey("updateAvailable")) {
+            self.updateAvailable = b
+        } else if let b = try? c.decode(Bool.self, forKey: AnyKey("hasUpdate")) {
+            self.updateAvailable = b
+        } else if let b = try? c.decode(Bool.self, forKey: AnyKey("update")) {
+            self.updateAvailable = b
+        } else {
+            self.updateAvailable = false
+        }
     }
 }
 
@@ -280,6 +291,21 @@ struct ContainerStats: Codable, Hashable {
         cpuPercent = (try? c.decode(Double.self, forKey: .cpuPercent)) ?? 0
         memUsageBytes = (try? c.decode(Double.self, forKey: .memUsageBytes)) ?? 0
         memLimitBytes = (try? c.decode(Double.self, forKey: .memLimitBytes)) ?? 0
+    }
+}
+
+// MARK: - Host usage (aggregated live metrics)
+
+struct HostUsage: Hashable {
+    var cpuPercent: Double      // summed container CPU %
+    var memUsedBytes: Double
+    var memTotalBytes: Double
+
+    var memFraction: Double { memTotalBytes > 0 ? memUsedBytes / memTotalBytes : 0 }
+    /// CPU as a 0...1 fraction of total capacity (cpuCount * 100%).
+    func cpuFraction(cpuCount: Int) -> Double {
+        let cap = Double(max(cpuCount, 1)) * 100
+        return min(1, cpuPercent / cap)
     }
 }
 
