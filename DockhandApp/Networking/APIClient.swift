@@ -5,6 +5,7 @@ import Foundation
 enum APIError: LocalizedError {
     case invalidURL
     case notAuthenticated
+    case rateLimited
     case http(Int, String?)
     case decoding(String)
     case transport(String)
@@ -12,7 +13,8 @@ enum APIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:            return "The server URL is invalid."
-        case .notAuthenticated:      return "Authentication failed. Check your token or credentials."
+        case .notAuthenticated:      return "Authentication failed. Check your username/password or API token."
+        case .rateLimited:           return "Too many login attempts. Wait a minute and try again."
         case .http(let code, let m): return "Server returned \(code).\(m.map { " \($0)" } ?? "")"
         case .decoding(let m):       return "Couldn't read the server response. \(m)"
         case .transport(let m):      return m
@@ -22,50 +24,58 @@ enum APIError: LocalizedError {
 
 // MARK: - Endpoints
 //
-// IMPORTANT: These paths are the single place to adapt the app to the real
-// Dockhand API. Dockhand exposes a REST + WebSocket API; the exact route names
-// below are best-effort and should be confirmed against your instance
-// (browser dev-tools "Network" tab on the web UI is the quickest way).
-// Change them here only — nothing else in the app hardcodes a path.
+// Aligned to the documented Dockhand REST API
+// (https://finsys-dockhand.mintlify.app/api/overview):
+//   • Served from the same host on the `/api` path.
+//   • The Docker environment is selected with a `?env=<int>` QUERY param
+//     (env=1 is the local daemon) — NOT a path segment.
+//   • Auth is session-cookie based: POST /api/auth/login sets a `session`
+//     cookie that URLSession then sends automatically on every request.
+//
+// A few action sub-paths (start/stop, logs, exec, system info) follow the
+// documented `/api/<resource>?env=N` pattern but aren't individually spelled
+// out in the public docs; confirm against your instance's DevTools Network tab
+// if any specific action misbehaves. This struct is the only place to change them.
 
 struct Endpoint {
     let path: String
     let method: String
     var query: [URLQueryItem] = []
 
-    static func login()                                  -> Endpoint { .init(path: "/api/auth/login", method: "POST") }
-    static func currentUser()                            -> Endpoint { .init(path: "/api/auth/me", method: "GET") }
-    static func environments()                           -> Endpoint { .init(path: "/api/environments", method: "GET") }
+    private static func env(_ e: String) -> [URLQueryItem] { [URLQueryItem(name: "env", value: e)] }
 
-    static func systemInfo(_ env: String)                -> Endpoint { .init(path: "/api/environments/\(env)/system/info", method: "GET") }
-    static func containers(_ env: String)                -> Endpoint { .init(path: "/api/environments/\(env)/containers", method: "GET", query: [.init(name: "all", value: "true")]) }
-    static func containerStats(_ env: String, _ id: String) -> Endpoint { .init(path: "/api/environments/\(env)/containers/\(id)/stats", method: "GET") }
-    static func containerInspect(_ env: String, _ id: String) -> Endpoint { .init(path: "/api/environments/\(env)/containers/\(id)/inspect", method: "GET") }
-    static func containerAction(_ env: String, _ id: String, _ action: ContainerAction) -> Endpoint {
-        let verb = action == .remove ? "DELETE" : "POST"
-        return .init(path: "/api/environments/\(env)/containers/\(id)/\(action.rawValue)", method: verb)
+    static func session()  -> Endpoint { .init(path: "/api/auth/session", method: "GET") }
+    static func login()    -> Endpoint { .init(path: "/api/auth/login", method: "POST") }
+    static func logout()   -> Endpoint { .init(path: "/api/auth/logout", method: "POST") }
+    static func environments() -> Endpoint { .init(path: "/api/environments", method: "GET") }
+
+    static func systemInfo(_ e: String) -> Endpoint { .init(path: "/api/system/info", method: "GET", query: env(e)) }
+    static func containers(_ e: String) -> Endpoint { .init(path: "/api/containers", method: "GET", query: env(e) + [.init(name: "all", value: "true")]) }
+    static func containerStats(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(id)/stats", method: "GET", query: env(e)) }
+    static func containerInspect(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(id)/inspect", method: "GET", query: env(e)) }
+    static func containerAction(_ e: String, _ id: String, _ action: ContainerAction) -> Endpoint {
+        // Lifecycle actions are PATCH /api/containers/{id}/{action}; remove is DELETE /api/containers/{id}.
+        if action == .remove {
+            return .init(path: "/api/containers/\(id)", method: "DELETE", query: env(e))
+        }
+        return .init(path: "/api/containers/\(id)/\(action.rawValue)", method: "PATCH", query: env(e))
+    }
+    static func createContainer(_ e: String) -> Endpoint { .init(path: "/api/containers", method: "POST", query: env(e)) }
+
+    static func images(_ e: String)   -> Endpoint { .init(path: "/api/images", method: "GET", query: env(e)) }
+    static func volumes(_ e: String)  -> Endpoint { .init(path: "/api/volumes", method: "GET", query: env(e)) }
+    static func networks(_ e: String) -> Endpoint { .init(path: "/api/networks", method: "GET", query: env(e)) }
+
+    static func stacks(_ e: String) -> Endpoint { .init(path: "/api/stacks", method: "GET", query: env(e)) }
+    /// Stacks are addressed by NAME, e.g. POST /api/stacks/wordpress/start.
+    static func stackAction(_ e: String, _ name: String, start: Bool) -> Endpoint {
+        .init(path: "/api/stacks/\(name)/\(start ? "start" : "stop")", method: "POST", query: env(e))
     }
 
-    static func images(_ env: String)                    -> Endpoint { .init(path: "/api/environments/\(env)/images", method: "GET") }
-    static func volumes(_ env: String)                   -> Endpoint { .init(path: "/api/environments/\(env)/volumes", method: "GET") }
-    static func networks(_ env: String)                  -> Endpoint { .init(path: "/api/environments/\(env)/networks", method: "GET") }
-
-    static func stacks(_ env: String)                    -> Endpoint { .init(path: "/api/environments/\(env)/stacks", method: "GET") }
-    static func stackAction(_ env: String, _ id: String, start: Bool) -> Endpoint {
-        .init(path: "/api/environments/\(env)/stacks/\(id)/\(start ? "start" : "stop")", method: "POST")
-    }
-
-    static func createContainer(_ env: String)           -> Endpoint { .init(path: "/api/environments/\(env)/containers/create", method: "POST") }
-
-    /// WebSocket path for live container logs (relative to ws(s)://host).
-    static func logsWebSocketPath(_ env: String, _ id: String) -> String {
-        "/api/environments/\(env)/containers/\(id)/logs"
-    }
-
-    /// WebSocket path for an interactive exec/terminal session.
-    static func execWebSocketPath(_ env: String, _ id: String) -> String {
-        "/api/environments/\(env)/containers/\(id)/exec"
-    }
+    /// SSE/WebSocket path for live container logs (relative to host).
+    static func logsWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(id)/logs" }
+    /// WebSocket path for the interactive terminal session.
+    static func execWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(id)/terminal" }
 }
 
 // MARK: - API Client
@@ -73,6 +83,7 @@ struct Endpoint {
 final class APIClient: @unchecked Sendable {
     let server: Server
     private let session: URLSession
+    /// Only used for API-token auth. Credential auth relies on the session cookie.
     private var token: String?
 
     /// When true, the client serves bundled sample data and performs no network I/O.
@@ -86,6 +97,12 @@ final class APIClient: @unchecked Sendable {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.waitsForConnectivity = true
+        // Dockhand authenticates with a `session` cookie set by /api/auth/login;
+        // make sure URLSession keeps and resends it automatically.
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        config.httpCookieStorage = .shared
+
         if server.allowInsecureTLS {
             self.session = URLSession(configuration: config,
                                       delegate: InsecureTLSDelegate(),
@@ -95,8 +112,9 @@ final class APIClient: @unchecked Sendable {
         }
     }
 
+    /// Dockhand environment id. Defaults to "1" (the local Docker daemon).
     var environmentID: String {
-        server.selectedEnvironmentID.isEmpty ? "local" : server.selectedEnvironmentID
+        server.selectedEnvironmentID.isEmpty ? "1" : server.selectedEnvironmentID
     }
 
     // MARK: Request building
@@ -112,11 +130,12 @@ final class APIClient: @unchecked Sendable {
 
         var req = URLRequest(url: url)
         req.httpMethod = endpoint.method
+        req.httpShouldHandleCookies = true
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        // API-token auth: send the dh_ token as a Bearer credential. (Credential
+        // auth needs no header — the session cookie is attached automatically.)
         if let token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            // Some self-hosted tools also accept a custom header; harmless to send.
-            req.setValue(token, forHTTPHeaderField: "X-Api-Key")
         }
         if let body {
             req.httpBody = body
@@ -136,9 +155,12 @@ final class APIClient: @unchecked Sendable {
             switch http.statusCode {
             case 200..<300: return data
             case 401, 403:  throw APIError.notAuthenticated
+            case 429:       throw APIError.rateLimited
             default:
-                let msg = String(data: data, encoding: .utf8)?.prefix(200)
-                throw APIError.http(http.statusCode, msg.map(String.init))
+                // Dockhand returns { "error": "..." } bodies.
+                let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+                    ?? String(data: data, encoding: .utf8)?.prefix(200).description
+                throw APIError.http(http.statusCode, msg)
             }
         } catch let error as APIError {
             throw error
@@ -152,7 +174,6 @@ final class APIClient: @unchecked Sendable {
         decoder.dateDecodingStrategy = .secondsSince1970
         do { return try decoder.decode(T.self, from: data) }
         catch {
-            // Retry with ISO-8601 dates before giving up (APIs differ).
             decoder.dateDecodingStrategy = .iso8601
             if let value = try? decoder.decode(T.self, from: data) { return value }
             throw APIError.decoding(String(describing: error))
@@ -161,25 +182,21 @@ final class APIClient: @unchecked Sendable {
 
     // MARK: Auth
 
-    /// Validates the connection. For credential auth, exchanges username/password for a token.
+    /// Validates the connection. Credential auth exchanges username/password for
+    /// a session cookie; token auth verifies the token against a session probe.
     func authenticate() async throws {
         if isDemo { return }
         switch server.authMethod {
         case .apiToken:
-            // A lightweight call confirms the token is accepted.
-            _ = try await send(.currentUser())
+            // A lightweight authenticated call confirms the token is accepted.
+            _ = try await send(.session())
         case .credentials:
             let password = KeychainStore.secret(for: server.id) ?? ""
             let payload = try JSONSerialization.data(withJSONObject: [
                 "username": server.username, "password": password
             ])
-            let data = try await send(.login(), body: payload)
-            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let t = (obj["token"] ?? obj["accessToken"] ?? obj["jwt"]) as? String {
-                self.token = t
-            } else {
-                throw APIError.notAuthenticated
-            }
+            // Success sets the `session` cookie, captured automatically by URLSession.
+            _ = try await send(.login(), body: payload)
         }
     }
 
@@ -192,7 +209,12 @@ final class APIClient: @unchecked Sendable {
 
     func systemInfo() async throws -> SystemInfo {
         if isDemo { return SampleData.systemInfo }
-        return try decode(SystemInfo.self, from: await send(.systemInfo(environmentID)))
+        // The system-info endpoint isn't in the public API docs; if this path is
+        // wrong on your instance it shouldn't break the dashboard, so fall back
+        // to an empty summary (the dashboard's counts come from containers()).
+        do { return try decode(SystemInfo.self, from: await send(.systemInfo(environmentID))) }
+        catch { return SystemInfo(containersRunning: 0, containersStopped: 0, imagesCount: 0,
+                                  cpuCount: 0, memTotalBytes: 0, dockerVersion: nil, osName: nil) }
     }
 
     func containers() async throws -> [DockerContainer] {
@@ -237,32 +259,31 @@ final class APIClient: @unchecked Sendable {
 
     // MARK: Create
 
-    /// Creates a container from a user spec. Returns the new container id when available.
     @discardableResult
     func createContainer(_ spec: ContainerSpec) async throws -> String? {
         if isDemo { return "demo-\(UUID().uuidString.prefix(12))" }
         let body = try JSONSerialization.data(withJSONObject: spec.asPayload())
         let data = try await send(.createContainer(environmentID), body: body)
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (obj["Id"] ?? obj["id"]) as? String
+            return (obj["id"] ?? obj["Id"]) as? String
         }
         return nil
     }
 
-    // MARK: Logs
+    // MARK: Logs / Terminal
 
     func makeLogStream(containerID: String) -> LogStream {
         LogStream(server: server,
                   path: Endpoint.logsWebSocketPath(environmentID, containerID),
+                  env: environmentID,
                   token: token,
                   demo: isDemo)
     }
 
-    // MARK: Exec / terminal
-
     func makeExecStream(containerID: String) -> ExecStream {
         ExecStream(server: server,
                    path: Endpoint.execWebSocketPath(environmentID, containerID),
+                   env: environmentID,
                    token: token,
                    demo: isDemo)
     }

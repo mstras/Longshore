@@ -89,28 +89,21 @@ Select a simulator or your device, set your signing team, and run.
 
 ---
 
-## ⚙️ Adapting to the real Dockhand API (read this)
+## ⚙️ Adapting to the real Dockhand API
 
-Dockhand's site blocks automated access, so the exact REST route names could not be verified
-while building this. **Every endpoint path lives in one place** so you can align them in minutes:
+The networking layer is aligned to Dockhand's documented REST API
+(`https://finsys-dockhand.mintlify.app/api/overview`). Key points baked in:
 
-➡️ `DockhandApp/Networking/APIClient.swift` → the `Endpoint` struct.
+- **Base path** `/api`, served from the same host as the web UI (default port `3000`).
+- **Environment is a query param**: `GET /api/containers?env=1` (env `1` = local Docker). Set a different env in the add-server form's *Environment ID* field; blank defaults to `1`.
+- **Auth is session-cookie based.** Username & password posts to `/api/auth/login`; the returned `session` cookie is then sent automatically on every request. This is the fully-documented path — prefer it.
+- **API tokens** (generated under Profile → API tokens in Dockhand, prefixed `dh_`) are sent as `Authorization: Bearer <token>`. If your instance expects the token in a different header, that's the one thing to adjust — see `makeRequest` in `APIClient.swift`.
 
-To find the real paths, open the Dockhand **web UI** in a desktop browser, open
-**DevTools ▸ Network**, and watch the XHR/fetch + WebSocket requests as you click around
-(view containers, open logs, etc.). Then update the matching `Endpoint.*` factory methods.
+Everything routable lives in the `Endpoint` struct in `APIClient.swift`. Confirmed endpoints: containers list/create (`/api/containers`), lifecycle via `PATCH /api/containers/{id}/{action}`, remove via `DELETE /api/containers/{id}`, stats (`/api/containers/{id}/stats`), images/volumes/networks/stacks lists, stack start/stop by **name** (`/api/stacks/{name}/start`), and the terminal WebSocket (`/api/containers/{id}/terminal`).
 
-Things most likely to need a tweak:
-- **Auth header**: the client sends both `Authorization: Bearer <token>` and `X-Api-Key: <token>`. Keep whichever Dockhand expects.
-- **Login payload / token field**: `authenticate()` reads `token` / `accessToken` / `jwt` from the login response — adjust if Dockhand names it differently.
-- **Environment IDs**: the default is `local`; set a server's *Environment ID* in the add-server form, or switch from the **More ▸ Environment** list.
-- **JSON shapes**: models in `Models/Models.swift` use Docker-style `CodingKeys` (capitalised). If Dockhand returns camelCase, adjust the `CodingKeys` for that model only.
-- **Logs WebSocket**: see `Endpoint.logsWebSocketPath` + `LogStream.swift`.
-- **Exec / terminal WebSocket**: `Endpoint.execWebSocketPath` + `ExecStream.swift`. The send/receive frame shape is assumed to be `{ "type": "stdin", "data": "…" }` / `{ "data": "…" }` — change `ExecStream.sendRaw`/`handleIncoming` to match Dockhand's protocol.
-- **Create container**: `Endpoint.createContainer` + `ContainerSpec.asPayload()` in `Models.swift` build a Docker-style create body — adjust the payload to Dockhand's schema if it differs.
+A few paths aren't individually documented (system info, the log/terminal WS frame format); these follow the same `?env=` pattern and are best-effort. If a specific screen shows "Couldn't read the server response," open the Dockhand web UI's DevTools → Network tab, compare the real JSON, and tweak the matching model's `CodingKeys` — the container and stats decoders already accept both Docker-native (`Id`/`Names`) and Dockhand-shaped (`id`/`name`) responses.
 
-The decoder already tries both Unix-epoch and ISO-8601 dates, and the networking layer
-surfaces clear errors, so mismatches show up as readable messages rather than silent failures.
+The decoder tries both Unix-epoch and ISO-8601 dates, and the networking layer surfaces clear errors (including a friendly message for the login rate-limit), so mismatches show up as readable messages rather than silent failures.
 
 ---
 

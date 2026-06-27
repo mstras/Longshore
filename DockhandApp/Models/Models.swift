@@ -99,6 +99,42 @@ struct DockerContainer: Identifiable, Codable, Hashable {
     }
 }
 
+// Tolerant decoding: Dockhand may return Docker-native capitalised keys
+// (Id/Names/Image/State…) or its own lower-cased shape (id/name/status…).
+// This decoder accepts either so the container list always populates.
+extension DockerContainer {
+    private struct AnyKey: CodingKey {
+        var stringValue: String; var intValue: Int? { nil }
+        init(_ s: String) { stringValue = s }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        func str(_ keys: [String]) -> String? {
+            for k in keys { if let v = try? c.decode(String.self, forKey: AnyKey(k)) { return v } }
+            return nil
+        }
+        self.id = str(["Id", "id", "ID"]) ?? UUID().uuidString
+        if let arr = try? c.decode([String].self, forKey: AnyKey("Names")) {
+            self.names = arr
+        } else if let n = str(["name", "Name"]) {
+            self.names = [n]
+        } else {
+            self.names = [self.id]
+        }
+        self.image = str(["Image", "image"]) ?? "—"
+        self.stateRaw = str(["State", "state", "status", "Status"]) ?? "unknown"
+        self.status = str(["Status", "status"])
+        self.created = (try? c.decode(Date.self, forKey: AnyKey("Created")))
+            ?? (try? c.decode(Date.self, forKey: AnyKey("created")))
+        self.ports = (try? c.decode([PortMapping].self, forKey: AnyKey("Ports")))
+            ?? (try? c.decode([PortMapping].self, forKey: AnyKey("ports")))
+        self.stackName = str(["stack", "stackName", "project"])
+    }
+}
+
 struct PortMapping: Codable, Hashable, Identifiable {
     var id: String { "\(privatePort)-\(publicPort ?? 0)-\(type ?? "")" }
     var privatePort: Int
@@ -185,32 +221,33 @@ struct ContainerSpec: Hashable {
         !image.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    /// Build a Docker-style JSON payload. Centralised here so it can be matched
-    /// to Dockhand's real create endpoint without touching the UI.
+    /// Build Dockhand's documented create payload (name/image/startAfterCreate/
+    /// portBindings). env, volumes, and restartPolicy follow the same camelCase
+    /// style but aren't spelled out in the public docs — adjust if your instance
+    /// names them differently.
     func asPayload() -> [String: Any] {
-        var exposed: [String: Any] = [:]
-        var bindings: [String: Any] = [:]
+        var portBindings: [String: Any] = [:]
         for p in ports where !p.container.isEmpty {
             let key = "\(p.container)/\(p.proto)"
-            exposed[key] = [:]
-            if !p.host.isEmpty { bindings[key] = [["HostPort": p.host]] }
+            portBindings[key] = p.host.isEmpty ? [] : [["HostPort": p.host]]
         }
         let binds = volumes
             .filter { !$0.source.isEmpty && !$0.target.isEmpty }
             .map { "\($0.source):\($0.target)" }
         let envList = env.filter { !$0.key.isEmpty }.map { "\($0.key)=\($0.value)" }
 
-        return [
-            "name": name,
-            "Image": image,
-            "Env": envList,
-            "ExposedPorts": exposed,
-            "HostConfig": [
-                "RestartPolicy": ["Name": restartPolicy.rawValue],
-                "PortBindings": bindings,
-                "Binds": binds
-            ]
+        var payload: [String: Any] = [
+            "image": image,
+            "startAfterCreate": true,
+            "restartPolicy": restartPolicy.rawValue,
+            "portBindings": portBindings,
+            "env": envList,
+            "volumes": binds
         ]
+        if !name.trimmingCharacters(in: .whitespaces).isEmpty {
+            payload["name"] = name
+        }
+        return payload
     }
 }
 
@@ -223,6 +260,26 @@ struct ContainerStats: Codable, Hashable {
 
     var memPercent: Double {
         memLimitBytes > 0 ? (memUsageBytes / memLimitBytes) : 0
+    }
+
+    // Dockhand stats JSON: { "cpuPercent", "memoryUsage", "memoryLimit", "memoryPercent", ... }
+    enum CodingKeys: String, CodingKey {
+        case cpuPercent
+        case memUsageBytes = "memoryUsage"
+        case memLimitBytes = "memoryLimit"
+    }
+
+    init(cpuPercent: Double, memUsageBytes: Double, memLimitBytes: Double) {
+        self.cpuPercent = cpuPercent
+        self.memUsageBytes = memUsageBytes
+        self.memLimitBytes = memLimitBytes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cpuPercent = (try? c.decode(Double.self, forKey: .cpuPercent)) ?? 0
+        memUsageBytes = (try? c.decode(Double.self, forKey: .memUsageBytes)) ?? 0
+        memLimitBytes = (try? c.decode(Double.self, forKey: .memLimitBytes)) ?? 0
     }
 }
 

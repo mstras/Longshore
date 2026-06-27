@@ -34,6 +34,7 @@ struct LogLine: Identifiable, Hashable {
 final class LogStream: @unchecked Sendable {
     private let server: Server
     private let path: String
+    private let env: String
     private let token: String?
     private let isDemo: Bool
 
@@ -44,9 +45,10 @@ final class LogStream: @unchecked Sendable {
     var isConnected = false
     var errorMessage: String?
 
-    init(server: Server, path: String, token: String?, demo: Bool) {
+    init(server: Server, path: String, env: String, token: String?, demo: Bool) {
         self.server = server
         self.path = path
+        self.env = env
         self.token = token
         self.isDemo = demo
     }
@@ -56,6 +58,7 @@ final class LogStream: @unchecked Sendable {
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         comps.scheme = (comps.scheme == "https") ? "wss" : "ws"
         comps.path = path
+        comps.queryItems = [URLQueryItem(name: "env", value: env)]
         return comps.url
     }
 

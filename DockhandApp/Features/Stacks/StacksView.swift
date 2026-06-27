@@ -16,7 +16,7 @@ final class StacksModel {
 
     func toggle(_ stack: ComposeStack, client: APIClient) async {
         do {
-            try await client.setStack(stack.id, running: !(stack.state.isRunning))
+            try await client.setStack(stack.name, running: !(stack.state.isRunning))
             await load(client)
         } catch { errorMessage = error.localizedDescription }
     }
