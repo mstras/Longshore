@@ -113,13 +113,7 @@ final class APIClient: @unchecked Sendable {
         config.httpCookieAcceptPolicy = .always
         config.httpCookieStorage = .shared
 
-        if server.allowInsecureTLS {
-            self.session = URLSession(configuration: config,
-                                      delegate: InsecureTLSDelegate(),
-                                      delegateQueue: nil)
-        } else {
-            self.session = URLSession(configuration: config)
-        }
+        self.session = NetworkSession.make(config, server: server)
     }
 
     /// Dockhand environment id. Defaults to "1" (the local Docker daemon).
@@ -208,6 +202,12 @@ final class APIClient: @unchecked Sendable {
             // Success sets the `session` cookie, captured automatically by URLSession.
             _ = try await send(.login(), body: payload)
         }
+    }
+
+    /// Best-effort server-side logout (invalidates the session cookie remotely).
+    func logout() async throws {
+        if isDemo { return }
+        try await send(.logout())
     }
 
     // MARK: Resources
@@ -340,17 +340,79 @@ final class APIClient: @unchecked Sendable {
     }
 }
 
-// MARK: - Insecure TLS (opt-in, for self-signed homelab certs)
+// MARK: - TLS handling (certificate pinning, with opt-in blanket bypass)
 
-final class InsecureTLSDelegate: NSObject, URLSessionDelegate {
+/// Builds URLSessions with the right TLS posture for a server.
+enum NetworkSession {
+    static func make(_ config: URLSessionConfiguration, server: Server) -> URLSession {
+        // Default system validation needs no delegate.
+        if server.pinnedCertificatePEM.isEmpty && !server.allowInsecureTLS {
+            return URLSession(configuration: config)
+        }
+        let delegate = PinningTLSDelegate(pinnedPEM: server.pinnedCertificatePEM,
+                                          allowInsecure: server.allowInsecureTLS)
+        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    }
+}
+
+/// Validates the server's TLS chain against a user-pinned certificate when one is
+/// provided (the secure path for self-signed servers). Falls back to a blanket
+/// "accept any cert" only when `allowInsecure` is explicitly enabled. With neither,
+/// it performs normal system validation.
+final class PinningTLSDelegate: NSObject, URLSessionDelegate {
+    private let pinned: [SecCertificate]
+    private let allowInsecure: Bool
+
+    init(pinnedPEM: String, allowInsecure: Bool) {
+        self.pinned = PinningTLSDelegate.certificates(fromPEM: pinnedPEM)
+        self.allowInsecure = allowInsecure
+    }
+
     func urlSession(_ session: URLSession,
                     didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           let trust = challenge.protectionSpace.serverTrust {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
             completionHandler(.performDefaultHandling, nil)
+            return
         }
+
+        if !pinned.isEmpty {
+            // Trust ONLY the pinned cert(s) as anchors — rejects any other chain,
+            // including a MITM substitute. This is real pinning, not blind accept.
+            SecTrustSetAnchorCertificates(trust, pinned as CFArray)
+            SecTrustSetAnchorCertificatesOnly(trust, true)
+            if SecTrustEvaluateWithError(trust, nil) {
+                completionHandler(.useCredential, URLCredential(trust: trust))
+            } else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+            }
+            return
+        }
+
+        if allowInsecure {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
+        completionHandler(.performDefaultHandling, nil)
+    }
+
+    /// Parses one or more PEM certificate blocks into SecCertificates.
+    private static func certificates(fromPEM pem: String) -> [SecCertificate] {
+        guard !pem.isEmpty else { return [] }
+        var certs: [SecCertificate] = []
+        var rest = Substring(pem)
+        let begin = "-----BEGIN CERTIFICATE-----"
+        let end = "-----END CERTIFICATE-----"
+        while let s = rest.range(of: begin), let e = rest.range(of: end), s.upperBound <= e.lowerBound {
+            let b64 = rest[s.upperBound..<e.lowerBound]
+                .components(separatedBy: .whitespacesAndNewlines).joined()
+            if let der = Data(base64Encoded: b64),
+               let cert = SecCertificateCreateWithData(nil, der as CFData) {
+                certs.append(cert)
+            }
+            rest = rest[e.upperBound...]
+        }
+        return certs
     }
 }

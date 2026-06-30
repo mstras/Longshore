@@ -66,11 +66,7 @@ final class LogStream: @unchecked Sendable {
         config.httpCookieAcceptPolicy = .always
         config.httpCookieStorage = .shared
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        if server.allowInsecureTLS {
-            self.session = URLSession(configuration: config, delegate: InsecureTLSDelegate(), delegateQueue: nil)
-        } else {
-            self.session = URLSession(configuration: config)
-        }
+        self.session = NetworkSession.make(config, server: server)
     }
 
     /// HTTP(S) URL for the SSE stream (note: http/https, not ws/wss).

@@ -42,11 +42,7 @@ final class ExecStream: @unchecked Sendable {
         config.httpShouldSetCookies = true
         config.httpCookieAcceptPolicy = .always
         config.httpCookieStorage = .shared
-        if server.allowInsecureTLS {
-            self.session = URLSession(configuration: config, delegate: InsecureTLSDelegate(), delegateQueue: nil)
-        } else {
-            self.session = URLSession(configuration: config)
-        }
+        self.session = NetworkSession.make(config, server: server)
     }
 
     private var webSocketURL: URL? {

@@ -110,6 +110,14 @@ The decoder tries both Unix-epoch and ISO-8601 dates, and the networking layer s
 
 ---
 
+## Security
+
+- **Secrets** (API tokens, passwords) are stored only in the iOS **Keychain**, keyed by server UUID, with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (not in backups, not restored to other devices). They are never written to UserDefaults/plists and never logged.
+- **Transport**: App Transport Security enforces HTTPS for public hosts; only local networking (`.local`, raw IPs, unqualified names) is exempted — there is no blanket cleartext allowance.
+- **Self-signed TLS**: paste the server's **PEM certificate** in the add-server form to *pin* it — TLS is then validated strictly against that cert (rejecting any other/MITM chain). A blanket "allow any certificate" toggle exists for trusted internal networks but is discouraged and ignored when a pinned cert is set.
+- **Sessions**: the login session cookie is held by the system cookie store (file-data-protected). Deleting a server clears its cookie and best-effort calls `/api/auth/logout`.
+- The token is sent only as an `Authorization: Bearer` header — never in a URL/query, so it can't leak into server access logs or proxies.
+
 ## Project structure
 ```
 DockhandApp/

@@ -23,7 +23,11 @@ struct Server: Identifiable, Codable, Hashable {
     var authMethod: AuthMethod = .apiToken
     var username: String = ""
     /// Allow self-signed / internal TLS certs (common on homelab setups).
+    /// Prefer `pinnedCertificatePEM` over this; this is a last-resort blanket bypass.
     var allowInsecureTLS: Bool = false
+    /// Optional PEM certificate (leaf or CA) to pin. When set, TLS is validated
+    /// strictly against this cert only — a safe way to trust a self-signed server.
+    var pinnedCertificatePEM: String = ""
     /// Selected environment id within Dockhand (multi-host). Empty = default/local.
     var selectedEnvironmentID: String = ""
 

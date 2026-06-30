@@ -14,6 +14,7 @@ struct AddServerView: View {
     @State private var secret = ""
     @State private var environmentID = ""
     @State private var allowInsecureTLS = false
+    @State private var pinnedCertificatePEM = ""
 
     @State private var isTesting = false
     @State private var testResult: TestResult?
@@ -53,11 +54,21 @@ struct AddServerView: View {
                     TextField("Environment ID (optional)", text: $environmentID)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Toggle("Allow self-signed TLS", isOn: $allowInsecureTLS)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Pinned certificate (PEM, optional)")
+                            .font(.caption).foregroundStyle(.secondary)
+                        TextEditor(text: $pinnedCertificatePEM)
+                            .font(.system(.caption, design: .monospaced))
+                            .frame(minHeight: 80)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    Toggle("Allow any certificate (insecure)", isOn: $allowInsecureTLS)
+                        .disabled(!pinnedCertificatePEM.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } header: {
                     Text("Advanced")
                 } footer: {
-                    Text("Leave Environment ID blank to use the default host. Enable self-signed TLS only for trusted internal networks.")
+                    Text("For self-signed servers, paste the server's certificate (PEM) to pin it — this validates TLS securely. The blanket \"allow any certificate\" toggle disables validation entirely and should only be used on trusted internal networks; it's ignored when a pinned certificate is set.")
                 }
 
                 Section {
@@ -109,6 +120,7 @@ struct AddServerView: View {
         username = editing.username
         environmentID = editing.selectedEnvironmentID
         allowInsecureTLS = editing.allowInsecureTLS
+        pinnedCertificatePEM = editing.pinnedCertificatePEM
         secret = KeychainStore.secret(for: editing.id) ?? ""
     }
 
@@ -120,6 +132,7 @@ struct AddServerView: View {
         server.username = username
         server.selectedEnvironmentID = environmentID
         server.allowInsecureTLS = allowInsecureTLS
+        server.pinnedCertificatePEM = pinnedCertificatePEM.trimmingCharacters(in: .whitespacesAndNewlines)
         return server
     }
 

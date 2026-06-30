@@ -40,15 +40,14 @@
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
     <!--
-      Self-hosted Dockhand instances are often reached over the local network,
-      sometimes via http or with self-signed TLS. These exceptions allow that.
-      If you only ever connect over valid HTTPS, you can remove this block to
-      tighten App Transport Security.
+      App Transport Security: HTTPS is enforced for public hosts. Local/homelab
+      hosts (.local, raw IPs, unqualified names) are allowed via local networking,
+      which does NOT permit arbitrary cleartext to internet hosts. If you must
+      reach a specific named host over http, add it under NSExceptionDomains
+      rather than re-enabling NSAllowsArbitraryLoads.
     -->
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsArbitraryLoads</key>
-        <true/>
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
