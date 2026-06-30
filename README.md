@@ -1,4 +1,4 @@
-# Dockhand for iOS
+# Longshore for iOS
 
 A native **SwiftUI** (iOS 17+) client for [Dockhand](https://dockhand.pro), built in the
 spirit of the *Yomo: Docker & Portainer* app — server-at-a-glance dashboards, full
