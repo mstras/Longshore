@@ -24,18 +24,21 @@ enum APIError: LocalizedError {
 
 // MARK: - Endpoints
 //
-// Aligned to the documented Dockhand REST API
-// (https://finsys-dockhand.mintlify.app/api/overview):
+// Aligned to the Dockhand REST API (verified against Dockhand v1.0.58, Nov 2026).
+// Dockhand now ships an OpenAPI spec you can enable on your instance with
+// FEAT_API_DOCS=true and browse at `<host>/api/docs` — the authoritative source
+// if any path drifts. Key conventions:
 //   • Served from the same host on the `/api` path.
-//   • The Docker environment is selected with a `?env=<int>` QUERY param
-//     (env=1 is the local daemon) — NOT a path segment.
+//   • The Docker host (environment) is selected with a `?env=<id>` QUERY param.
+//     With Hawser, one Dockhand instance manages several hosts; env=1 is the
+//     local daemon and additional Hawser hosts get their own ids.
 //   • Auth is session-cookie based: POST /api/auth/login sets a `session`
 //     cookie that URLSession then sends automatically on every request.
+//     (OIDC/passkey sign-in on the server side still yields the same cookie.)
 //
-// A few action sub-paths (start/stop, logs, exec, system info) follow the
-// documented `/api/<resource>?env=N` pattern but aren't individually spelled
-// out in the public docs; confirm against your instance's DevTools Network tab
-// if any specific action misbehaves. This struct is the only place to change them.
+// A few action sub-paths (logs, terminal, system info) aren't individually
+// spelled out in the public docs; they follow the same `?env=N` pattern and are
+// best-effort. This struct is the single place to adjust any path.
 
 struct Endpoint {
     let path: String
@@ -47,6 +50,8 @@ struct Endpoint {
     static func session()  -> Endpoint { .init(path: "/api/auth/session", method: "GET") }
     static func login()    -> Endpoint { .init(path: "/api/auth/login", method: "POST") }
     static func logout()   -> Endpoint { .init(path: "/api/auth/logout", method: "POST") }
+    /// Lists the Docker hosts (environments) this Dockhand instance manages,
+    /// including Hawser-connected remotes. Not env-scoped — it returns the set.
     static func environments() -> Endpoint { .init(path: "/api/environments", method: "GET") }
 
     static func systemInfo(_ e: String) -> Endpoint { .init(path: "/api/system/info", method: "GET", query: env(e)) }
@@ -75,9 +80,10 @@ struct Endpoint {
     /// Per-environment live metrics (documented at /api/dashboard/metrics/{envId}).
     static func dashboardMetrics(_ e: String) -> Endpoint { .init(path: "/api/dashboard/metrics/\(e)", method: "GET") }
 
-    // Image-update endpoints. Dockhand surfaces an "update available" badge and a
-    // batch-update flow; the exact REST paths aren't in the public API docs, so
-    // these follow Dockhand's conventions and are the place to adjust if needed.
+    // Image-update endpoints. Since v1.0.37 `GET /api/containers/check-updates`
+    // lists pending updates and POST triggers a fresh registry scan; after the
+    // scan the container list carries the per-container `updateAvailable` flag.
+    // Updating a single container from its details view landed in v1.0.50.
     static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
     static func updateContainer(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(id)/update", method: "POST", query: env(e)) }
     static func updateAll(_ e: String) -> Endpoint { .init(path: "/api/containers/update", method: "POST", query: env(e)) }

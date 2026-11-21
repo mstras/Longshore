@@ -12,14 +12,18 @@ final class DashboardModel {
     func load(_ client: APIClient) async {
         isLoading = true
         errorMessage = nil
+        // Fetch containers and system info concurrently; usage needs the running
+        // ids, so it follows once the container list is in.
+        async let infoResult = client.systemInfo()
         do {
             let conts = try await client.containers()
             self.containers = conts
-            self.info = try await client.systemInfo()
+            self.info = try? await infoResult
             let runningIDs = conts.filter { $0.state.isRunning }.map(\.id)
             self.usage = try? await client.hostUsage(running: runningIDs)
         } catch {
             errorMessage = error.localizedDescription
+            _ = try? await infoResult
         }
         isLoading = false
     }
@@ -53,6 +57,9 @@ struct DashboardView: View {
             .background(Theme.Color.background)
             .navigationTitle(appState.selectedServer?.name ?? "Demo")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    EnvironmentMenu()
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
                         ServerListView()

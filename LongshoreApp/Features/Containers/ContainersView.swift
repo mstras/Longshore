@@ -155,6 +155,9 @@ struct ContainersView: View {
                     }
                     .pickerStyle(.menu)
                 }
+                ToolbarItem(placement: .principal) {
+                    EnvironmentMenu()
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: Theme.Spacing.lg) {
                         Button {

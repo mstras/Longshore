@@ -6,8 +6,12 @@ enum SampleData {
     static let server = Server(name: "Homelab", urlString: "https://demo.local", authMethod: .apiToken)
 
     static let environments: [DockerEnvironment] = [
-        .init(id: "local", name: "Local", status: "up", type: "local"),
-        .init(id: "nas",   name: "NAS (Hawser)", status: "up", type: "hawser")
+        .init(id: "1", name: "Local", status: "up", type: "local",
+              hostname: "homeserv", runningContainers: 9),
+        .init(id: "2", name: "NAS (Hawser)", status: "up", type: "hawser",
+              hostname: "nas.local", runningContainers: 4),
+        .init(id: "3", name: "Pi (Hawser)", status: "down", type: "hawser",
+              hostname: "pi.local", runningContainers: 0)
     ]
 
     static let systemInfo = SystemInfo(
