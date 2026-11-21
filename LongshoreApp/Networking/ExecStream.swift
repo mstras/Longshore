@@ -49,7 +49,9 @@ final class ExecStream: @unchecked Sendable {
         guard let base = server.baseURL,
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         comps.scheme = (comps.scheme == "https") ? "wss" : "ws"
-        comps.path = path
+        // `path` already percent-encodes its dynamic segment (container id), so
+        // assign via percentEncodedPath to avoid re-encoding the `%`.
+        comps.percentEncodedPath = path
         comps.queryItems = [URLQueryItem(name: "env", value: env)]
         return comps.url
     }
