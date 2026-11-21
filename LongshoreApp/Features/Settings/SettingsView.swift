@@ -82,7 +82,7 @@ struct AboutView: View {
                 .padding(.vertical, Theme.Spacing.md)
             }
             Section {
-                InfoRow(label: "Version", value: "1.1.0")
+                InfoRow(label: "Version", value: "1.2.0")
                 InfoRow(label: "Built for Dockhand", value: "v1.0.58+")
                 Link(destination: URL(string: "https://dockhand.pro")!) {
                     InfoRow(label: "Dockhand", value: "dockhand.pro")
