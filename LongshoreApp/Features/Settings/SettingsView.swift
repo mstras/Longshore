@@ -94,6 +94,8 @@ struct AboutView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.Color.background)
         .navigationTitle("About")
         .navigationBarTitleDisplayMode(.inline)
     }

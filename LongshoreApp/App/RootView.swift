@@ -58,6 +58,8 @@ struct WelcomeView: View {
                 .padding(.horizontal, Theme.Spacing.xl)
                 .padding(.bottom, Theme.Spacing.xl)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.Color.background.ignoresSafeArea())
             .sheet(isPresented: $showingAdd) {
                 AddServerView()
             }

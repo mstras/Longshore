@@ -51,6 +51,8 @@ struct ServerListView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.Color.background)
         .navigationTitle("Servers")
         .sheet(isPresented: $showingAdd) { AddServerView() }
         .sheet(item: $editingServer) { AddServerView(editing: $0) }

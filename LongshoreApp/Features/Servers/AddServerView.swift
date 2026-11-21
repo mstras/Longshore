@@ -93,6 +93,8 @@ struct AddServerView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.Color.background)
             .navigationTitle(editing == nil ? "Add Server" : "Edit Server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

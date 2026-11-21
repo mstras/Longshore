@@ -54,6 +54,8 @@ struct CreateContainerView: View {
                 envSection
                 volumesSection
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.Color.background)
             .navigationTitle(basedOn == nil ? "New Container" : "Recreate")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
