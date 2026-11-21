@@ -3,8 +3,8 @@ import Foundation
 /// Persists the list of configured servers (metadata only) in UserDefaults.
 /// Secrets are handled separately by `KeychainStore`.
 struct ServerStore {
-    private static let key = "dockhand.servers.v1"
-    private static let selectedKey = "dockhand.selectedServer.v1"
+    private static let key = "longshore.servers.v1"
+    private static let selectedKey = "longshore.selectedServer.v1"
 
     static func load() -> [Server] {
         guard let data = UserDefaults.standard.data(forKey: key),

@@ -2,11 +2,11 @@ import WidgetKit
 import SwiftUI
 
 @main
-struct DockhandWidgetBundle: WidgetBundle {
+struct LongshoreWidgetBundle: WidgetBundle {
     var body: some Widget {
-        DockhandStatusWidget()
+        LongshoreStatusWidget()
         if #available(iOS 18.0, *) {
-            DockhandControlWidget()
+            LongshoreControlWidget()
         }
     }
 }

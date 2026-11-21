@@ -26,7 +26,7 @@ struct WelcomeView: View {
                     .font(.system(size: 64))
                     .foregroundStyle(Theme.Color.accent)
                 VStack(spacing: Theme.Spacing.sm) {
-                    Text("Dockhand")
+                    Text("Longshore")
                         .font(.largeTitle.weight(.bold))
                     Text("Manage your Docker containers, stacks, and images from anywhere.")
                         .font(.callout)

@@ -72,7 +72,7 @@ struct AboutView: View {
                     Image(systemName: "shippingbox.fill")
                         .font(.system(size: 48))
                         .foregroundStyle(Theme.Color.accent)
-                    Text("Dockhand for iOS")
+                    Text("Longshore for iOS")
                         .font(.title3.weight(.semibold))
                     Text("A native client for Dockhand Docker management.")
                         .font(.footnote)

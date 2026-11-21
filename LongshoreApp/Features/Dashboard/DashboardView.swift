@@ -140,11 +140,11 @@ struct DashboardView: View {
     }
 
     private func publishWidgetSnapshot() {
-        let name = appState.isDemoMode ? "Demo" : (appState.selectedServer?.name ?? "Dockhand")
+        let name = appState.isDemoMode ? "Demo" : (appState.selectedServer?.name ?? "Longshore")
         let top = model.containers.prefix(6).map {
             SnapshotContainer(name: $0.displayName, running: $0.state.isRunning)
         }
-        let snapshot = DockhandSnapshot(
+        let snapshot = LongshoreSnapshot(
             serverName: name,
             running: model.runningCount,
             stopped: max(0, model.totalCount - model.runningCount),
