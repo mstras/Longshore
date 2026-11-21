@@ -47,6 +47,23 @@ struct Endpoint {
 
     private static func env(_ e: String) -> [URLQueryItem] { [URLQueryItem(name: "env", value: e)] }
 
+    /// Characters allowed, unencoded, inside a single path segment. Starts from
+    /// the path-allowed set and removes the separators/sub-delimiters that would
+    /// otherwise let a value change the path structure.
+    private static let pathSegmentAllowed: CharacterSet = {
+        var set = CharacterSet.urlPathAllowed
+        set.remove(charactersIn: "/?#[]@")
+        return set
+    }()
+
+    /// Percent-encodes one dynamic path segment (a container id, stack name, or
+    /// environment id) so a value containing a reserved character can't alter the
+    /// request path. The result is already percent-encoded, so callers assign it
+    /// via `percentEncodedPath` (never `.path`, which would re-encode the `%`).
+    static func seg(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed) ?? s
+    }
+
     static func session()  -> Endpoint { .init(path: "/api/auth/session", method: "GET") }
     static func login()    -> Endpoint { .init(path: "/api/auth/login", method: "POST") }
     static func logout()   -> Endpoint { .init(path: "/api/auth/logout", method: "POST") }
@@ -56,14 +73,14 @@ struct Endpoint {
 
     static func systemInfo(_ e: String) -> Endpoint { .init(path: "/api/system/info", method: "GET", query: env(e)) }
     static func containers(_ e: String) -> Endpoint { .init(path: "/api/containers", method: "GET", query: env(e) + [.init(name: "all", value: "true")]) }
-    static func containerStats(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(id)/stats", method: "GET", query: env(e)) }
-    static func containerInspect(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(id)/inspect", method: "GET", query: env(e)) }
+    static func containerStats(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/stats", method: "GET", query: env(e)) }
+    static func containerInspect(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/inspect", method: "GET", query: env(e)) }
     static func containerAction(_ e: String, _ id: String, _ action: ContainerAction) -> Endpoint {
         // Lifecycle actions are PATCH /api/containers/{id}/{action}; remove is DELETE /api/containers/{id}.
         if action == .remove {
-            return .init(path: "/api/containers/\(id)", method: "DELETE", query: env(e))
+            return .init(path: "/api/containers/\(seg(id))", method: "DELETE", query: env(e))
         }
-        return .init(path: "/api/containers/\(id)/\(action.rawValue)", method: "PATCH", query: env(e))
+        return .init(path: "/api/containers/\(seg(id))/\(action.rawValue)", method: "PATCH", query: env(e))
     }
     static func createContainer(_ e: String) -> Endpoint { .init(path: "/api/containers", method: "POST", query: env(e)) }
 
@@ -74,24 +91,24 @@ struct Endpoint {
     static func stacks(_ e: String) -> Endpoint { .init(path: "/api/stacks", method: "GET", query: env(e)) }
     /// Stacks are addressed by NAME, e.g. POST /api/stacks/wordpress/start.
     static func stackAction(_ e: String, _ name: String, start: Bool) -> Endpoint {
-        .init(path: "/api/stacks/\(name)/\(start ? "start" : "stop")", method: "POST", query: env(e))
+        .init(path: "/api/stacks/\(seg(name))/\(start ? "start" : "stop")", method: "POST", query: env(e))
     }
 
     /// Per-environment live metrics (documented at /api/dashboard/metrics/{envId}).
-    static func dashboardMetrics(_ e: String) -> Endpoint { .init(path: "/api/dashboard/metrics/\(e)", method: "GET") }
+    static func dashboardMetrics(_ e: String) -> Endpoint { .init(path: "/api/dashboard/metrics/\(seg(e))", method: "GET") }
 
     // Image-update endpoints. Since v1.0.37 `GET /api/containers/check-updates`
     // lists pending updates and POST triggers a fresh registry scan; after the
     // scan the container list carries the per-container `updateAvailable` flag.
     // Updating a single container from its details view landed in v1.0.50.
     static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
-    static func updateContainer(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(id)/update", method: "POST", query: env(e)) }
+    static func updateContainer(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/update", method: "POST", query: env(e)) }
     static func updateAll(_ e: String) -> Endpoint { .init(path: "/api/containers/update", method: "POST", query: env(e)) }
 
     /// SSE/WebSocket path for live container logs (relative to host).
-    static func logsWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(id)/logs" }
+    static func logsWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(seg(id))/logs" }
     /// WebSocket path for the interactive terminal session.
-    static func execWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(id)/terminal" }
+    static func execWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(seg(id))/terminal" }
 }
 
 // MARK: - API Client
@@ -134,7 +151,11 @@ final class APIClient: @unchecked Sendable {
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
             throw APIError.invalidURL
         }
-        comps.path = (comps.path.hasSuffix("/") ? String(comps.path.dropLast()) : comps.path) + endpoint.path
+        // endpoint.path already percent-encodes its dynamic segments, so assign
+        // via percentEncodedPath (plain .path would re-encode the `%`).
+        let basePath = comps.percentEncodedPath
+        let trimmed = basePath.hasSuffix("/") ? String(basePath.dropLast()) : basePath
+        comps.percentEncodedPath = trimmed + endpoint.path
         if !endpoint.query.isEmpty { comps.queryItems = endpoint.query }
         guard let url = comps.url else { throw APIError.invalidURL }
 

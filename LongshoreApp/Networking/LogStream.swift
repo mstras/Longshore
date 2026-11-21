@@ -73,7 +73,10 @@ final class LogStream: @unchecked Sendable {
     private var streamURL: URL? {
         guard let base = server.baseURL,
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
-        comps.path = (comps.path.hasSuffix("/") ? String(comps.path.dropLast()) : comps.path) + path
+        // `path` already percent-encodes its dynamic segment (container id).
+        let basePath = comps.percentEncodedPath
+        let trimmed = basePath.hasSuffix("/") ? String(basePath.dropLast()) : basePath
+        comps.percentEncodedPath = trimmed + path
         comps.queryItems = [
             URLQueryItem(name: "env", value: env),
             URLQueryItem(name: "follow", value: "true"),
