@@ -177,29 +177,20 @@ struct ContainerDetailView: View {
     }
 
     private var actionsCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                Text("Actions").font(.headline)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
-                          spacing: Theme.Spacing.sm) {
-                    ForEach(availableActions) { action in
-                        Button {
-                            if action.isDestructive { confirmingAction = action }
-                            else { Task { await run(action) } }
-                        } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: action.systemImage)
-                                Text(action.label).font(.caption2)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, Theme.Spacing.sm)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(action.isDestructive ? Theme.Color.error : Theme.Color.accent)
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Actions")
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
+                      spacing: Theme.Spacing.sm) {
+                ForEach(availableActions) { action in
+                    IconActionButton(label: action.label,
+                                     systemImage: action.systemImage,
+                                     tint: action.isDestructive ? Theme.Color.error : Theme.Color.accent) {
+                        if action.isDestructive { confirmingAction = action }
+                        else { Task { await run(action) } }
                     }
                 }
-                .disabled(model.isBusy)
             }
+            .disabled(model.isBusy)
         }
     }
 

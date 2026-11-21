@@ -35,7 +35,7 @@ struct ContainerLogsView: View {
                     }
                     .padding(.horizontal, Theme.Spacing.md)
                 }
-                .background(Color(.systemBackground))
+                .background(Theme.Color.console)
                 .onChange(of: stream?.lines.count ?? 0) { _, _ in
                     if autoScroll, let last = filteredLines.last {
                         withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -73,6 +73,8 @@ struct ContainerLogsView: View {
         let lower = line.lowercased()
         if lower.contains("error") || lower.contains("fatal") || lower.contains("panic") { return Theme.Color.error }
         if lower.contains("warn") { return Theme.Color.paused }
-        return .primary
+        if lower.contains("info") { return Theme.Color.running }
+        // Light foreground so logs stay legible on the dark console in any theme.
+        return Color(white: 0.82)
     }
 }

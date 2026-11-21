@@ -56,6 +56,8 @@ struct MoreView: View {
                     } label: { Label("About", systemImage: "info.circle") }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.Color.background)
             .navigationTitle("More")
         }
     }

@@ -17,7 +17,7 @@ struct ContainerTerminalView: View {
             Divider()
             inputBar
         }
-        .background(Color.black)
+        .background(Theme.Color.console)
         .navigationTitle("Terminal")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

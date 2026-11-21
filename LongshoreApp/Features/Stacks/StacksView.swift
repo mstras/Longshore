@@ -44,6 +44,8 @@ struct StacksView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.Color.background)
             .navigationTitle("Stacks")
             .refreshable { await reload() }
             .task { await reload() }

@@ -90,27 +90,17 @@ struct DashboardView: View {
     }
 
     private func usageCard(_ usage: HostUsage) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                Text("Live Usage").font(.headline)
-                usageRow("CPU",
-                         Format.percent(usage.cpuFraction(cpuCount: model.info?.cpuCount ?? 1)),
-                         usage.cpuFraction(cpuCount: model.info?.cpuCount ?? 1), .orange)
-                usageRow("Memory",
-                         "\(Format.bytes(usage.memUsedBytes)) / \(Format.bytes(usage.memTotalBytes))",
-                         usage.memFraction, Theme.Color.accent)
+        let cpu = usage.cpuFraction(cpuCount: model.info?.cpuCount ?? 1)
+        return Card {
+            HStack(spacing: Theme.Spacing.md) {
+                Spacer(minLength: 0)
+                UsageRing(fraction: cpu, label: "CPU",
+                          value: Format.percent(cpu), tint: Theme.Color.accent)
+                Spacer(minLength: 0)
+                UsageRing(fraction: usage.memFraction, label: "Memory",
+                          value: Format.percent(usage.memFraction), tint: Theme.Color.indigo)
+                Spacer(minLength: 0)
             }
-        }
-    }
-
-    private func usageRow(_ label: String, _ value: String, _ fraction: Double, _ tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(label).font(.subheadline.weight(.medium))
-                Spacer()
-                Text(value).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            UsageBar(fraction: fraction, tint: tint)
         }
     }
 
@@ -128,7 +118,7 @@ struct DashboardView: View {
 
     private var recentContainers: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Text("Containers").font(.headline)
+            SectionHeader(title: "Recent")
             ForEach(model.containers.prefix(5)) { container in
                 NavigationLink {
                     ContainerDetailView(container: container)
