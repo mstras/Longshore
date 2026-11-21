@@ -118,6 +118,36 @@ def ret(cx, cy, s, c, sw=1.6):
             f"<polyline points='{cx-h*0.3},{cy-h*0.5} {cx-h},{cy} {cx-h*0.3},{cy+h*0.5}' fill='none' stroke='{c}' stroke-width='{sw}' stroke-linecap='round' stroke-linejoin='round'/>")
 
 
+def point3(cx, cy, s, c, sw=1.4):
+    """Three dots joined by a dotted triangle — the environment/host switcher glyph."""
+    r = s * 0.13
+    pts = [(cx, cy - s * 0.42), (cx - s * 0.42, cy + s * 0.3), (cx + s * 0.42, cy + s * 0.3)]
+    out = ""
+    for i in range(3):
+        x1, y1 = pts[i]; x2, y2 = pts[(i + 1) % 3]
+        out += f"<line x1='{x1}' y1='{y1}' x2='{x2}' y2='{y2}' stroke='{c}' stroke-width='{sw}' stroke-dasharray='1.6 1.6' stroke-linecap='round'/>"
+    for (px, py) in pts:
+        out += f"<circle cx='{px}' cy='{py}' r='{r}' fill='{c}'/>"
+    return out
+
+def rack(cx, cy, s, c, sw=1.5):
+    h = s / 2
+    return (f"<rect x='{cx-h}' y='{cy-h}' width='{s}' height='{s*0.4}' rx='1.5' fill='none' stroke='{c}' stroke-width='{sw}'/>"
+            f"<rect x='{cx-h}' y='{cy+h*0.18}' width='{s}' height='{s*0.4}' rx='1.5' fill='none' stroke='{c}' stroke-width='{sw}'/>"
+            f"<circle cx='{cx-h*0.5}' cy='{cy-h*0.55}' r='{sw*0.75}' fill='{c}'/>"
+            f"<circle cx='{cx-h*0.5}' cy='{cy+h*0.43}' r='{sw*0.75}' fill='{c}'/>")
+
+def env_chip(x, y, name, c=TEAL, center=False):
+    """Toolbar environment switcher: host glyph + name + chevron."""
+    tw = len(name) * 6.3
+    total = 16 + tw + 9
+    sx = x - total / 2 if center else x
+    out = point3(sx + 7, y, 12, c)
+    out += txt(sx + 16, y + 4, 12, c, name, 500)
+    out += chevD(sx + 16 + tw + 5, y, 6, c)
+    return out
+
+
 def statusbar(dark=False):
     c = "#ffffff" if dark else INK
     return (f"<text x='14' y='20' font-size='11' font-weight='600' fill='{c}' {SANS}>9:41</text>"
@@ -175,10 +205,12 @@ def metric(x, y, w, icon_fn, icc, value, label):
             txt(x + 10, y + 47, 9.5, SUB, label))
 
 def s_dashboard():
-    g = txt(14, 44, 20, INK, "homeserv", 600)
+    g = env_chip(12, 28, "Local", TEAL)
+    g += rack(SW - 20, 28, 13, TEAL)
+    g += txt(14, 50, 20, INK, "homeserv", 600)
     cw = (SW - 12 * 2 - 8) / 2
     x0, x1 = 12, 12 + cw + 8
-    y0 = 54
+    y0 = 60
     g += metric(x0, y0, cw, play, GREEN, "9", "Running")
     g += metric(x1, y0, cw, box, TEAL, "12", "Containers")
     g += metric(x0, y0 + 60, cw, disc, PURPLE, "24", "Images")
@@ -199,10 +231,11 @@ def container_row(x, y, w, rail, name, image):
             txt(x + 20, y + 33, 10, SUB, image))
 
 def s_containers():
-    g = txt(14, 44, 20, INK, "Containers", 600)
-    g += plus(SW - 22, 38, 15, TEAL)
-    g += f"<rect x='12' y='52' width='{SW-24}' height='30' rx='9' fill='#e4e4e9'/>"
-    g += search(26, 67, 12, SUB) + txt(38, 71, 12, SUB, "Search containers")
+    g = env_chip(SW / 2, 28, "Local", TEAL, center=True)
+    g += txt(14, 52, 20, INK, "Containers", 600)
+    g += plus(SW - 22, 46, 15, TEAL)
+    g += f"<rect x='12' y='60' width='{SW-24}' height='30' rx='9' fill='#e4e4e9'/>"
+    g += search(26, 75, 12, SUB) + txt(38, 79, 12, SUB, "Search containers")
     data = [(GREEN, "ocis", "owncloud/ocis:latest"),
             (GREEN, "notesnook-sync", "streetwriters/notesnook"),
             (GREEN, "minio", "minio/minio:latest"),
@@ -210,11 +243,39 @@ def s_containers():
             (AMBER, "grafana", "grafana/grafana:latest"),
             (GRAY, "old-backup-job", "alpine:3.20"),
             (GRAY, "test-runner", "node:22-alpine")]
-    y = 92
+    y = 100
     for rail, n, im in data:
         g += container_row(12, y, SW - 24, rail, n, im)
         y += 50
     return phone(g, active_tab=1)
+
+def s_environments():
+    g = txt(14, 44, 20, INK, "More", 600)
+    g += txt(20, 72, 9, SUB, "ENVIRONMENTS")
+    hosts = [("Local", "homeserv · 9 running", GREEN, True),
+             ("NAS (Hawser)", "nas.local · 4 running", GREEN, False),
+             ("Pi (Hawser)", "pi.local · offline", GRAY, False)]
+    y = 80
+    rowh = 48
+    g += card(12, y, SW - 24, rowh * len(hosts))
+    for i, (name, sub, dotc, checked) in enumerate(hosts):
+        ry = y + i * rowh
+        mid = ry + rowh / 2
+        if i > 0:
+            g += f"<line x1='24' y1='{ry}' x2='{SW-12}' y2='{ry}' stroke='#eee' stroke-width='0.5'/>"
+        g += f"<circle cx='28' cy='{mid}' r='4' fill='{dotc}'/>"
+        g += txt(42, mid - 2, 12.5, INK, name, 500)
+        g += txt(42, mid + 12, 10, SUB, sub)
+        if checked:
+            g += (f"<polyline points='{SW-36},{mid} {SW-31},{mid+5} {SW-22},{mid-6}' "
+                  f"fill='none' stroke='{TEAL}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/>")
+    y2 = y + rowh * len(hosts) + 16
+    g += txt(20, y2, 9.5, SUB, "Docker hosts managed by this Dockhand")
+    g += txt(20, y2 + 13, 9.5, SUB, "instance via Hawser.")
+    # hint that the same switcher lives in the toolbar
+    g += env_chip(SW / 2, SH - 70, "Local", TEAL, center=True)
+    g += txt(SW / 2, SH - 54, 9, SUB, "Switcher also in the Dashboard toolbar", anchor="middle")
+    return phone(g, active_tab=4)
 
 def s_detail():
     g = chevL(20, 40, 14, TEAL) + txt(34, 44, 14, INK, "ocis", 600)
@@ -367,6 +428,7 @@ os.makedirs(os.path.dirname(__file__) or ".", exist_ok=True)
 out = {
     "dashboard.svg": s_dashboard(),
     "containers.svg": s_containers(),
+    "environments.svg": s_environments(),
     "detail.svg": s_detail(),
     "terminal.svg": s_terminal(),
     "new-container.svg": s_new(),
