@@ -12,11 +12,28 @@ final class AppState {
 
     var isDemoMode = false
 
+    /// Hawser/environment list for the active server (one Dockhand instance can
+    /// front several Docker hosts). Loaded on connect; drives the switcher.
+    var environments: [DockerEnvironment] = []
+    private var demoEnvironmentID = ""
+
     var selectedServer: Server? {
         servers.first { $0.id == selectedServerID }
     }
 
     var hasActiveConnection: Bool { client != nil }
+
+    /// Currently selected environment id (per-server for real servers; a local
+    /// value in demo mode so the switcher still reflects the choice).
+    var selectedEnvironmentID: String {
+        isDemoMode ? demoEnvironmentID : (selectedServer?.selectedEnvironmentID ?? "")
+    }
+
+    var currentEnvironmentName: String {
+        environments.first { $0.id == selectedEnvironmentID }?.name
+            ?? environments.first?.name
+            ?? "Default"
+    }
 
     init() {
         servers = ServerStore.load()
@@ -58,12 +75,47 @@ final class AppState {
     func select(_ id: UUID?) {
         selectedServerID = id
         isDemoMode = false
+        environments = []
         ServerStore.saveSelectedID(id)
         rebuildClient()
     }
 
+    // MARK: Environments (Hawser hosts)
+
+    /// Loads the environment list for the active server and ensures a valid
+    /// environment is selected — defaulting to the first when none is set yet,
+    /// or when the saved one no longer exists on the server.
+    func loadEnvironments() async {
+        guard let client else { return }
+        let list = (try? await client.environments()) ?? []
+        environments = list
+        guard !list.isEmpty else { return }
+        if isDemoMode {
+            if demoEnvironmentID.isEmpty { demoEnvironmentID = list.first?.id ?? "" }
+            return
+        }
+        guard var server = selectedServer else { return }
+        let ids = list.map(\.id)
+        if server.selectedEnvironmentID.isEmpty || !ids.contains(server.selectedEnvironmentID) {
+            server.selectedEnvironmentID = ids.first ?? ""
+            updateServer(server, secret: nil)
+        }
+    }
+
+    /// Switches the active Docker host. For real servers this persists the choice
+    /// and rebuilds the client; the tab view keys its identity on the environment,
+    /// so every tab reloads against the newly selected host.
+    func selectEnvironment(_ id: String) {
+        if isDemoMode { demoEnvironmentID = id; return }
+        guard var server = selectedServer, server.selectedEnvironmentID != id else { return }
+        server.selectedEnvironmentID = id
+        updateServer(server, secret: nil)
+    }
+
     func enterDemoMode() {
         isDemoMode = true
+        environments = []
+        demoEnvironmentID = ""
         client = APIClient(server: SampleData.server, demo: true)
     }
 

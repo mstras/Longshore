@@ -2,7 +2,6 @@ import SwiftUI
 
 struct MoreView: View {
     @Environment(AppState.self) private var appState
-    @State private var environments: [DockerEnvironment] = []
 
     var body: some View {
         NavigationStack {
@@ -16,24 +15,32 @@ struct MoreView: View {
                     } label: { Label("Networks", systemImage: "network") }
                 }
 
-                if !environments.isEmpty {
-                    Section("Environment") {
-                        ForEach(environments) { env in
+                if !appState.environments.isEmpty {
+                    Section {
+                        ForEach(appState.environments) { env in
                             Button {
-                                switchEnvironment(env)
+                                appState.selectEnvironment(env.id)
                             } label: {
-                                HStack {
-                                    Label(env.name, systemImage: env.isOnline ? "circle.fill" : "circle")
-                                        .foregroundStyle(.primary)
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(env.isOnline ? Theme.Color.running : Theme.Color.stopped, .primary)
+                                HStack(spacing: Theme.Spacing.md) {
+                                    Image(systemName: env.isOnline ? "circle.fill" : "circle")
+                                        .font(.caption)
+                                        .foregroundStyle(env.isOnline ? Theme.Color.running : Theme.Color.stopped)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(env.name).foregroundStyle(.primary)
+                                        Text(env.hostname ?? env.typeLabel)
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
                                     Spacer()
-                                    if env.id == (appState.selectedServer?.selectedEnvironmentID ?? "") {
+                                    if env.id == appState.selectedEnvironmentID {
                                         Image(systemName: "checkmark").foregroundStyle(Theme.Color.accent)
                                     }
                                 }
                             }
                         }
+                    } header: {
+                        Text("Environments")
+                    } footer: {
+                        Text("Docker hosts managed by this Dockhand instance via Hawser.")
                     }
                 }
 
@@ -50,17 +57,7 @@ struct MoreView: View {
                 }
             }
             .navigationTitle("More")
-            .task {
-                guard let client = appState.client else { return }
-                environments = (try? await client.environments()) ?? []
-            }
         }
-    }
-
-    private func switchEnvironment(_ env: DockerEnvironment) {
-        guard var server = appState.selectedServer else { return }
-        server.selectedEnvironmentID = env.id
-        appState.updateServer(server, secret: nil)
     }
 }
 
@@ -84,6 +81,7 @@ struct AboutView: View {
             }
             Section {
                 InfoRow(label: "Version", value: "1.0.0")
+                InfoRow(label: "Built for Dockhand", value: "v1.0.58+")
                 Link(destination: URL(string: "https://dockhand.pro")!) {
                     InfoRow(label: "Dockhand", value: "dockhand.pro")
                 }

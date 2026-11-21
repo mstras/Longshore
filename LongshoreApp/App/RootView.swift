@@ -8,7 +8,14 @@ struct RootView: View {
             WelcomeView()
         } else {
             MainTabView()
+                // Keyed to the server (not the environment) so switching Hawser
+                // hosts doesn't re-fetch the environment list on every switch.
+                .task(id: serverKey) { await appState.loadEnvironments() }
         }
+    }
+
+    private var serverKey: String {
+        appState.selectedServerID?.uuidString ?? (appState.isDemoMode ? "demo" : "none")
     }
 }
 
@@ -80,7 +87,8 @@ struct MainTabView: View {
             MoreView()
                 .tabItem { Label("More", systemImage: "ellipsis.circle.fill") }
         }
-        // Re-create tab content when the active server changes.
-        .id(appState.selectedServerID?.uuidString ?? (appState.isDemoMode ? "demo" : "none"))
+        // Re-create tab content when the active server OR environment changes, so
+        // every tab reloads against the newly selected Hawser host.
+        .id("\(appState.selectedServerID?.uuidString ?? (appState.isDemoMode ? "demo" : "none"))-\(appState.selectedEnvironmentID)")
     }
 }

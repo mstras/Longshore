@@ -51,7 +51,7 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
 | **Logs** | Live WebSocket streaming, level filter (info/debug/warn/error/fatal/trace), colourised, autoscroll |
 | **Stacks** | Compose stack list with start/stop |
 | **Images / Volumes / Networks** | Browse with sizes, drivers, mountpoints |
-| **Multi-environment** | Switch between Dockhand environments (e.g. local + Hawser hosts) |
+| **Multi-host (Hawser)** | One Dockhand instance can front several Docker hosts via Hawser. Longshore lists them as environments and shows a host switcher in the toolbar (Dashboard + Containers) and in **More ▸ Environments**; switching reloads every tab against the selected host |
 | **Widgets** | Home-screen widget (small + medium) showing running count and top containers; Control Center widget (iOS 18+) that opens the app. Fed by an App Group snapshot the app writes on refresh |
 | **Demo mode** | Explore the whole app with bundled sample data — no server required |
 
@@ -92,11 +92,10 @@ Select a simulator or your device, set your signing team, and run.
 
 ## ⚙️ Adapting to the real Dockhand API
 
-The networking layer is aligned to Dockhand's documented REST API
-(`https://finsys-dockhand.mintlify.app/api/overview`). Key points baked in:
+The networking layer is aligned to the Dockhand REST API, verified against **Dockhand v1.0.58** (Nov 2026). Dockhand now ships an OpenAPI spec: enable it on your instance with `FEAT_API_DOCS=true` and browse it at `<your-host>/api/docs` — that's the authoritative reference if any path drifts. Key points baked in:
 
 - **Base path** `/api`, served from the same host as the web UI (default port `3000`).
-- **Environment is a query param**: `GET /api/containers?env=1` (env `1` = local Docker). Set a different env in the add-server form's *Environment ID* field; blank defaults to `1`.
+- **Multi-host via Hawser**: the Docker host is a `?env=<id>` query param (`env=1` = local). Longshore fetches `GET /api/environments` on connect, defaults to the first, and lets you switch hosts from the toolbar — no need to type an env id. The *Environment ID* field in the add-server form just seeds the initial selection.
 - **Auth is session-cookie based.** Username & password posts to `/api/auth/login`; the returned `session` cookie is then sent automatically on every request. This is the fully-documented path — prefer it.
 - **API tokens** (generated under Profile → API tokens in Dockhand, prefixed `dh_`) are sent as `Authorization: Bearer <token>`. If your instance expects the token in a different header, that's the one thing to adjust — see `makeRequest` in `APIClient.swift`.
 

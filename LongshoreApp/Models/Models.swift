@@ -41,13 +41,70 @@ struct Server: Identifiable, Codable, Hashable {
 
 // MARK: - Environment (a Docker host managed by Dockhand)
 
+/// A Docker host managed by Dockhand. With Hawser, one Dockhand instance can
+/// manage several hosts; each shows up here as an "environment" selected via the
+/// `?env=<id>` query param. Decoding is tolerant because Dockhand returns the id
+/// as either a number or a string and uses several key spellings across versions.
 struct DockerEnvironment: Identifiable, Codable, Hashable {
     var id: String
     var name: String
     var status: String?
-    var type: String?     // local / hawser / tcp ...
+    var type: String?            // local / hawser / remote / tcp ...
+    var hostname: String?
+    var runningContainers: Int?
 
-    var isOnline: Bool { (status ?? "").lowercased().contains("up") || (status ?? "").lowercased() == "online" }
+    init(id: String, name: String, status: String? = nil, type: String? = nil,
+         hostname: String? = nil, runningContainers: Int? = nil) {
+        self.id = id
+        self.name = name
+        self.status = status
+        self.type = type
+        self.hostname = hostname
+        self.runningContainers = runningContainers
+    }
+
+    var isOnline: Bool {
+        let s = (status ?? "").lowercased()
+        return ["up", "online", "active", "connected", "running", "healthy"].contains { s.contains($0) }
+    }
+
+    var isLocal: Bool { (type ?? "").lowercased().contains("local") }
+
+    var typeLabel: String {
+        let t = (type ?? "").lowercased()
+        if t.contains("local") { return "Local" }
+        if t.contains("hawser") { return "Hawser" }
+        if t.contains("remote") || t.contains("tcp") { return "Remote" }
+        return type?.capitalized ?? "Environment"
+    }
+
+    private struct Key: CodingKey {
+        var stringValue: String; var intValue: Int? { nil }
+        init(_ s: String) { stringValue = s }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        func str(_ keys: [String]) -> String? {
+            for k in keys {
+                if let v = try? c.decode(String.self, forKey: Key(k)) { return v }
+                if let i = try? c.decode(Int.self, forKey: Key(k)) { return String(i) }
+            }
+            return nil
+        }
+        func int(_ keys: [String]) -> Int? {
+            for k in keys { if let v = try? c.decode(Int.self, forKey: Key(k)) { return v } }
+            return nil
+        }
+        self.id = str(["id", "environmentId", "envId", "ID"]) ?? UUID().uuidString
+        self.name = str(["name", "label", "displayName", "title"]) ?? "Environment \(self.id)"
+        self.status = str(["status", "state", "connectionStatus"])
+        self.type = str(["type", "kind", "mode", "connectionType"])
+        self.hostname = str(["hostname", "host", "address", "url", "endpoint"])
+        self.runningContainers = int(["runningContainers", "running", "containerCount", "containers"])
+    }
 }
 
 // MARK: - Container
@@ -122,15 +179,20 @@ extension DockerContainer {
             for k in keys { if let v = try? c.decode(String.self, forKey: AnyKey(k)) { return v } }
             return nil
         }
-        self.id = str(["Id", "id", "ID"]) ?? UUID().uuidString
+        // Parse names and image first so a missing id can fall back to a STABLE
+        // value (the name/image) instead of a random UUID — a fresh UUID each
+        // reload would churn ForEach identity and tear down every row.
+        let parsedNames: [String]
         if let arr = try? c.decode([String].self, forKey: AnyKey("Names")) {
-            self.names = arr
+            parsedNames = arr
         } else if let n = str(["name", "Name"]) {
-            self.names = [n]
+            parsedNames = [n]
         } else {
-            self.names = [self.id]
+            parsedNames = []
         }
         self.image = str(["Image", "image"]) ?? "—"
+        self.id = str(["Id", "id", "ID"]) ?? parsedNames.first ?? self.image
+        self.names = parsedNames.isEmpty ? [self.id] : parsedNames
         self.stateRaw = str(["State", "state", "status", "Status"]) ?? "unknown"
         self.status = str(["Status", "status"])
         self.created = (try? c.decode(Date.self, forKey: AnyKey("Created")))
