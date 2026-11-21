@@ -38,23 +38,23 @@ struct ImagesView: View {
                 }
                 Section {
                     ForEach(model.filtered) { image in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             Text(image.displayTag)
                                 .font(.body.weight(.medium))
                                 .lineLimit(1)
-                            HStack {
-                                Text(Format.bytes(image.sizeBytes))
-                                Text("·")
+                            HStack(spacing: Theme.Spacing.sm) {
+                                Pill(text: Format.bytes(image.sizeBytes), tint: Theme.Color.stopped)
                                 Text(String(image.id.replacingOccurrences(of: "sha256:", with: "").prefix(12)))
-                                    .monospaced()
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
                             }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 2)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.Color.background)
             .navigationTitle("Images")
             .searchable(text: $model.searchText, prompt: "Search images")
             .overlay {

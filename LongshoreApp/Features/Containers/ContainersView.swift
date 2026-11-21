@@ -146,6 +146,8 @@ struct ContainersView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.Color.background)
             .navigationTitle("Containers")
             .searchable(text: $model.searchText, prompt: "Search containers")
             .toolbar {
@@ -199,11 +201,12 @@ struct ContainersView: View {
 
     private var updateAllBanner: some View {
         HStack(spacing: Theme.Spacing.md) {
-            Image(systemName: "arrow.down.circle.fill")
+            Image(systemName: "arrow.up.circle.fill")
+                .font(.title3)
                 .foregroundStyle(Theme.Color.accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(model.updatesAvailableCount) update\(model.updatesAvailableCount == 1 ? "" : "s") available")
-                    .font(.subheadline.weight(.medium))
+                    .font(.subheadline.weight(.semibold))
                 Text("Pull the latest images and recreate.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -211,15 +214,23 @@ struct ContainersView: View {
             Button {
                 Task { await runUpdateAll() }
             } label: {
-                if model.isUpdating { ProgressView() } else { Text("Update all") }
+                if model.isUpdating {
+                    ProgressView()
+                } else {
+                    Text("Update all").font(.subheadline.weight(.semibold))
+                }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .disabled(model.isUpdating)
         }
         .padding(Theme.Spacing.md)
-        .background(Theme.Color.accent.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .background(Theme.Color.accentSoft)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .stroke(Theme.Color.accent.opacity(0.25), lineWidth: 1)
+        )
     }
 
     private func reload() async {
@@ -276,13 +287,7 @@ struct ContainerRow: View {
                             .foregroundStyle(.tertiary)
                     }
                     if container.updateAvailable {
-                        Text("Update")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Theme.Color.accent.opacity(0.18))
-                            .foregroundStyle(Theme.Color.accent)
-                            .clipShape(Capsule())
+                        Pill(text: "Update", systemImage: "arrow.up")
                     }
                 }
             }

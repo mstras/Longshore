@@ -25,6 +25,8 @@ struct VolumesView: View {
                 .padding(.vertical, 2)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.Color.background)
         .navigationTitle("Volumes")
         .overlay {
             if volumes.isEmpty && loaded {
@@ -63,6 +65,8 @@ struct NetworksView: View {
                 .padding(.vertical, 2)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.Color.background)
         .navigationTitle("Networks")
         .overlay {
             if networks.isEmpty && loaded {
