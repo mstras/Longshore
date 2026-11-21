@@ -3,23 +3,23 @@ import SwiftUI
 
 // MARK: - Timeline
 
-struct DockhandEntry: TimelineEntry {
+struct LongshoreEntry: TimelineEntry {
     let date: Date
-    let snapshot: DockhandSnapshot
+    let snapshot: LongshoreSnapshot
 }
 
-struct DockhandProvider: TimelineProvider {
-    func placeholder(in context: Context) -> DockhandEntry {
-        DockhandEntry(date: Date(), snapshot: .placeholder)
+struct LongshoreProvider: TimelineProvider {
+    func placeholder(in context: Context) -> LongshoreEntry {
+        LongshoreEntry(date: Date(), snapshot: .placeholder)
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (DockhandEntry) -> Void) {
-        completion(DockhandEntry(date: Date(), snapshot: WidgetBridge.read() ?? .placeholder))
+    func getSnapshot(in context: Context, completion: @escaping (LongshoreEntry) -> Void) {
+        completion(LongshoreEntry(date: Date(), snapshot: WidgetBridge.read() ?? .placeholder))
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<DockhandEntry>) -> Void) {
+    func getTimeline(in context: Context, completion: @escaping (Timeline<LongshoreEntry>) -> Void) {
         let snapshot = WidgetBridge.read() ?? .placeholder
-        let entry = DockhandEntry(date: Date(), snapshot: snapshot)
+        let entry = LongshoreEntry(date: Date(), snapshot: snapshot)
         // Refresh roughly every 15 minutes; the app also pushes updates on launch.
         let next = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date()
         completion(Timeline(entries: [entry], policy: .after(next)))
@@ -28,10 +28,10 @@ struct DockhandProvider: TimelineProvider {
 
 // MARK: - Widget
 
-struct DockhandStatusWidget: Widget {
+struct LongshoreStatusWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetBridge.kind, provider: DockhandProvider()) { entry in
-            DockhandWidgetView(entry: entry)
+        StaticConfiguration(kind: WidgetBridge.kind, provider: LongshoreProvider()) { entry in
+            LongshoreWidgetView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Docker Status")
@@ -45,9 +45,9 @@ struct DockhandStatusWidget: Widget {
 private let accent = Color(red: 0.16, green: 0.71, blue: 0.66)
 private let runningColor = Color(red: 0.20, green: 0.78, blue: 0.45)
 
-struct DockhandWidgetView: View {
+struct LongshoreWidgetView: View {
     @Environment(\.widgetFamily) private var family
-    let entry: DockhandEntry
+    let entry: LongshoreEntry
 
     var body: some View {
         switch family {

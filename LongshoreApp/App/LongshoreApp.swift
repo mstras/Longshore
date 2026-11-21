@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct DockhandApp: App {
+struct LongshoreApp: App {
     @State private var appState = AppState()
 
     var body: some Scene {

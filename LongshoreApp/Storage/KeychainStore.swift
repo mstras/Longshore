@@ -4,7 +4,7 @@ import Security
 /// Minimal Keychain wrapper. Secrets (API tokens, passwords) are stored here,
 /// keyed by the server's UUID, so they never live in UserDefaults / plists.
 enum KeychainStore {
-    private static let service = "pro.dockhand.ios.credentials"
+    private static let service = "pro.longshore.ios.credentials"
 
     static func setSecret(_ value: String, for id: UUID) {
         let account = id.uuidString

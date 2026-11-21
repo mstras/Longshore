@@ -64,24 +64,24 @@ You need **Xcode 15+** on a Mac. Two ways to open it:
 ### Option A — XcodeGen (recommended)
 ```bash
 brew install xcodegen          # if you don't have it
-cd DockhandiOS
-xcodegen generate              # creates Dockhand.xcodeproj
-open Dockhand.xcodeproj
+cd Longshore
+xcodegen generate              # creates Longshore.xcodeproj
+open Longshore.xcodeproj
 ```
 Select a simulator or your device, set your signing team, and run.
 
 ### Option B — Manual project
-1. In Xcode: **File ▸ New ▸ Project ▸ iOS App** (SwiftUI, name it `Dockhand`).
-2. Delete the auto-generated `ContentView.swift` and `DockhandApp.swift`.
-3. Drag the entire `DockhandApp` folder **and** the top-level `Shared` folder into the project (✔ *Copy items*, ✔ *Create groups*).
-4. In target settings, set **Info.plist** to `DockhandApp/Resources/Info.plist`,
+1. In Xcode: **File ▸ New ▸ Project ▸ iOS App** (SwiftUI, name it `Longshore`).
+2. Delete the auto-generated `ContentView.swift` and `LongshoreApp.swift`.
+3. Drag the entire `LongshoreApp` folder **and** the top-level `Shared` folder into the project (✔ *Copy items*, ✔ *Create groups*).
+4. In target settings, set **Info.plist** to `LongshoreApp/Resources/Info.plist`,
    and confirm the asset catalog's **AccentColor** / **AppIcon** are picked up.
 5. Deployment target **iOS 17.0**. Build & run.
 
 #### Adding the widgets (manual)
-1. **File ▸ New ▸ Target ▸ Widget Extension**, name it `DockhandWidgets`.
-2. Replace its generated files with the ones in the `DockhandWidgets` folder, and add the `Shared` folder to the **widget target's** membership too (the snapshot bridge is shared by both).
-3. On **both** the app and widget targets: **Signing & Capabilities ▸ + App Group**, and enable `group.pro.dockhand.ios` (or change the id in `Shared/WidgetShared.swift` → `WidgetBridge.appGroup` and both `.entitlements` files to match).
+1. **File ▸ New ▸ Target ▸ Widget Extension**, name it `LongshoreWidgets`.
+2. Replace its generated files with the ones in the `LongshoreWidgets` folder, and add the `Shared` folder to the **widget target's** membership too (the snapshot bridge is shared by both).
+3. On **both** the app and widget targets: **Signing & Capabilities ▸ + App Group**, and enable `group.pro.longshore.ios` (or change the id in `Shared/WidgetShared.swift` → `WidgetBridge.appGroup` and both `.entitlements` files to match).
 
 > The widgets read a small snapshot the app writes to the shared App Group after each dashboard refresh — no credentials live in the widget process.
 
@@ -120,8 +120,8 @@ The decoder tries both Unix-epoch and ISO-8601 dates, and the networking layer s
 
 ## Project structure
 ```
-DockhandApp/
-├── App/            DockhandApp (entry), RootView, AppState
+LongshoreApp/
+├── App/            LongshoreApp (entry), RootView, AppState
 ├── DesignSystem/   Theme + reusable components (Card, StatusBadge, MetricTile…)
 ├── Models/         Codable models + ContainerSpec + formatting helpers
 ├── Networking/     APIClient (+ Endpoint, APIError), LogStream, ExecStream (WebSocket)
@@ -138,7 +138,7 @@ DockhandApp/
 └── Resources/      Info.plist, entitlements, Assets.xcassets
 
 Shared/             WidgetShared — snapshot model + App Group bridge (app + widget)
-DockhandWidgets/    WidgetBundle, home-screen status widget, Control Center widget
+LongshoreWidgets/    WidgetBundle, home-screen status widget, Control Center widget
 ```
 
 ## Notes & next steps

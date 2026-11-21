@@ -5,8 +5,8 @@ import AppIntents
 // MARK: - Launch intent
 
 /// Tapping the Control Center control opens the app.
-struct OpenDockhandIntent: AppIntent {
-    static var title: LocalizedStringResource = "Open Dockhand"
+struct OpenLongshoreIntent: AppIntent {
+    static var title: LocalizedStringResource = "Open Longshore"
     static var openAppWhenRun = true
     func perform() async throws -> some IntentResult { .result() }
 }
@@ -14,8 +14,8 @@ struct OpenDockhandIntent: AppIntent {
 // MARK: - Control value provider
 
 @available(iOS 18.0, *)
-struct DockhandControlProvider: ControlValueProvider {
-    var previewValue: Int { DockhandSnapshot.placeholder.running }
+struct LongshoreControlProvider: ControlValueProvider {
+    var previewValue: Int { LongshoreSnapshot.placeholder.running }
 
     func currentValue() async throws -> Int {
         WidgetBridge.read()?.running ?? 0
@@ -25,17 +25,17 @@ struct DockhandControlProvider: ControlValueProvider {
 // MARK: - Control widget
 
 @available(iOS 18.0, *)
-struct DockhandControlWidget: ControlWidget {
+struct LongshoreControlWidget: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(
-            kind: "pro.dockhand.ios.control.status",
-            provider: DockhandControlProvider()
+            kind: "pro.longshore.ios.control.status",
+            provider: LongshoreControlProvider()
         ) { running in
-            ControlWidgetButton(action: OpenDockhandIntent()) {
+            ControlWidgetButton(action: OpenLongshoreIntent()) {
                 Label("\(running) running", systemImage: "shippingbox.fill")
             }
         }
-        .displayName("Dockhand Status")
-        .description("Open Dockhand and see how many containers are running.")
+        .displayName("Longshore Status")
+        .description("Open Longshore and see how many containers are running.")
     }
 }
