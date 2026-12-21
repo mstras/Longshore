@@ -5,6 +5,7 @@ import SwiftUI
 final class DashboardModel {
     var info: SystemInfo?
     var containers: [DockerContainer] = []
+    var stacks: [ComposeStack] = []
     var usage: HostUsage?
     var isLoading = false
     var errorMessage: String?
@@ -12,24 +13,38 @@ final class DashboardModel {
     func load(_ client: APIClient) async {
         isLoading = true
         errorMessage = nil
-        // Fetch containers and system info concurrently; usage needs the running
-        // ids, so it follows once the container list is in.
         async let infoResult = client.systemInfo()
+        async let stacksResult = client.stacks()
         do {
             let conts = try await client.containers()
             self.containers = conts
             self.info = try? await infoResult
+            self.stacks = (try? await stacksResult) ?? []
             let runningIDs = conts.filter { $0.state.isRunning }.map(\.id)
             self.usage = try? await client.hostUsage(running: runningIDs)
         } catch {
             errorMessage = error.localizedDescription
             _ = try? await infoResult
+            _ = try? await stacksResult
         }
         isLoading = false
     }
 
     var runningCount: Int { containers.filter { $0.state.isRunning }.count }
+    var stoppedCount: Int { max(0, containers.count - runningCount) }
     var totalCount: Int { containers.count }
+    var updatesAvailableCount: Int { containers.filter(\.updateAvailable).count }
+
+    /// Prioritize containers with updates, then running containers, then others.
+    var recentContainers: [DockerContainer] {
+        containers.sorted { a, b in
+            if a.updateAvailable != b.updateAvailable { return a.updateAvailable }
+            if a.state.sortPriority != b.state.sortPriority {
+                return a.state.sortPriority < b.state.sortPriority
+            }
+            return a.displayName.localizedCaseInsensitiveCompare(b.displayName) == .orderedAscending
+        }
+    }
 }
 
 struct DashboardView: View {
@@ -40,92 +55,225 @@ struct DashboardView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+                    headerSubtitle
+
                     if let error = model.errorMessage {
-                        ErrorBanner(message: error)
+                        ErrorBanner(message: error) { Task { await reload() } }
                     }
-                    metricsGrid
+
                     if let usage = model.usage, usage.memTotalBytes > 0 || usage.cpuPercent > 0 {
                         usageCard(usage)
                     }
-                    if let info = model.info {
+
+                    kpiStrip
+
+                    if model.updatesAvailableCount > 0 {
+                        updatesBanner
+                    }
+
+                    if !model.containers.isEmpty {
+                        recentSection
+                    }
+
+                    if let info = model.info, info.dockerVersion != nil || info.memTotalBytes > 0 {
                         systemCard(info)
                     }
-                    recentContainers
                 }
-                .padding(Theme.Spacing.lg)
+                .padding(.horizontal, Theme.Spacing.lg)
+                .padding(.bottom, Theme.Spacing.xl)
             }
-            .background(Theme.Color.background)
-            .navigationTitle(appState.selectedServer?.name ?? "Demo")
+            .background(ScreenBackground())
+            .navigationTitle(appState.activeServerTitle)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     EnvironmentMenu()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        ServerListView()
-                    } label: { Image(systemName: "server.rack") }
+                    HStack(spacing: Theme.Spacing.md) {
+                        AppearanceMenuButton()
+                        NavigationLink {
+                            ServerListView()
+                        } label: {
+                            Image(systemName: "server.rack")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .refreshable { await reload() }
             .task { await reload() }
             .overlay {
-                if model.isLoading && model.info == nil {
+                if model.isLoading && model.containers.isEmpty && model.errorMessage == nil {
                     ProgressView()
                 }
             }
         }
     }
 
-    private var metricsGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Theme.Spacing.md) {
-            MetricTile(title: "Running", value: "\(model.runningCount)",
-                       systemImage: "play.circle.fill", tint: Theme.Color.running)
-            MetricTile(title: "Containers", value: "\(model.totalCount)",
-                       systemImage: "shippingbox.fill")
-            MetricTile(title: "Images", value: "\(model.info?.imagesCount ?? 0)",
-                       systemImage: "opticaldisc.fill", tint: .purple)
-            MetricTile(title: "CPUs", value: "\(model.info?.cpuCount ?? 0)",
-                       systemImage: "cpu.fill", tint: .orange)
+    private var headerSubtitle: some View {
+        HStack(spacing: 6) {
+            Text(appState.currentEnvironmentName)
+            Text("·")
+            Text("\(model.totalCount) container\(model.totalCount == 1 ? "" : "s")")
+            if appState.isDemoMode {
+                Spacer()
+                Pill(text: "DEMO", tint: Theme.Color.accent)
+            }
         }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .padding(.top, -6)
     }
 
     private func usageCard(_ usage: HostUsage) -> some View {
-        let cpu = usage.cpuFraction(cpuCount: model.info?.cpuCount ?? 1)
-        return Card {
+        let cores = max(model.info?.cpuCount ?? 1, 1)
+        let cpu = usage.cpuFraction(cpuCount: cores)
+        let memSubtitle = usage.memTotalBytes > 0
+            ? "\(Format.bytes(usage.memUsedBytes)) / \(Format.bytes(usage.memTotalBytes))"
+            : Format.bytes(usage.memUsedBytes)
+        return Card(padding: Theme.Spacing.lg) {
             HStack(spacing: Theme.Spacing.md) {
                 Spacer(minLength: 0)
-                UsageRing(fraction: cpu, label: "CPU",
-                          value: Format.percent(cpu), tint: Theme.Color.accent)
+                UsageRing(
+                    fraction: cpu,
+                    label: "CPU",
+                    value: Format.percent(cpu),
+                    subtitle: "\(cores) core\(cores == 1 ? "" : "s")",
+                    tint: Theme.Color.accent
+                )
                 Spacer(minLength: 0)
-                UsageRing(fraction: usage.memFraction, label: "Memory",
-                          value: Format.percent(usage.memFraction), tint: Theme.Color.indigo)
+                UsageRing(
+                    fraction: usage.memFraction,
+                    label: "Memory",
+                    value: Format.percent(usage.memFraction),
+                    subtitle: memSubtitle,
+                    tint: Theme.Color.indigo
+                )
                 Spacer(minLength: 0)
+            }
+        }
+    }
+
+    /// 4-up KPI strip matching the sleek visual hierarchy; each tile jumps to its section.
+    private var kpiStrip: some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 9), count: 4),
+            spacing: 9
+        ) {
+            Button {
+                Haptics.selection()
+                appState.openContainers(filter: "running")
+            } label: {
+                MetricTile(title: "Running", value: "\(model.runningCount)",
+                           systemImage: "play.fill", tint: Theme.Color.running)
+            }
+            .buttonStyle(ScalePressButtonStyle())
+
+            Button {
+                Haptics.selection()
+                appState.openContainers(filter: "stopped")
+            } label: {
+                MetricTile(title: "Stopped", value: "\(model.stoppedCount)",
+                           systemImage: "stop.fill", tint: Theme.Color.stopped)
+            }
+            .buttonStyle(ScalePressButtonStyle())
+
+            Button {
+                Haptics.selection()
+                appState.selectedTab = .images
+            } label: {
+                MetricTile(title: "Images", value: "\(model.info?.imagesCount ?? 0)",
+                           systemImage: "opticaldisc", tint: Theme.Color.indigo)
+            }
+            .buttonStyle(ScalePressButtonStyle())
+
+            Button {
+                Haptics.selection()
+                appState.selectedTab = .stacks
+            } label: {
+                MetricTile(title: "Stacks", value: "\(model.stacks.count)",
+                           systemImage: "square.stack.3d.up", tint: Theme.Color.accent)
+            }
+            .buttonStyle(ScalePressButtonStyle())
+        }
+    }
+
+    private var updatesBanner: some View {
+        Button {
+            Haptics.impact(.light)
+            appState.openContainers(filter: "updates")
+        } label: {
+            Card(padding: Theme.Spacing.md, background: Theme.Color.accentSoft, border: Theme.Color.accentBorder) {
+                HStack(spacing: Theme.Spacing.md) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(Theme.Color.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(model.updatesAvailableCount) container update\(model.updatesAvailableCount == 1 ? "" : "s") ready")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("Tap to review or update all images")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.Color.accent)
+                }
+            }
+        }
+        .buttonStyle(ScalePressButtonStyle())
+    }
+
+    private var recentSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Recent") {
+                Button("See all") {
+                    appState.openContainers(filter: "all")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.Color.accent)
+            }
+
+            Card(padding: 0) {
+                VStack(spacing: 0) {
+                    let items = Array(model.recentContainers.prefix(5))
+                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, container in
+                        NavigationLink {
+                            ContainerDetailView(container: container)
+                        } label: {
+                            CompactContainerRow(
+                                container: container,
+                                cpuPercent: model.usage?.perContainerCPU[container.id]
+                            )
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                        }
+                        .buttonStyle(.plain)
+
+                        if idx < items.count - 1 {
+                            HairlineDivider(inset: 14)
+                        }
+                    }
+                }
             }
         }
     }
 
     private func systemCard(_ info: SystemInfo) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                Text("System").font(.headline)
-                InfoRow(label: "Docker", value: info.dockerVersion ?? "—")
-                InfoRow(label: "OS", value: info.osName ?? "—")
-                InfoRow(label: "Memory", value: Format.bytes(info.memTotalBytes))
-                InfoRow(label: "Stopped", value: "\(info.containersStopped)")
-            }
-        }
-    }
-
-    private var recentContainers: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            SectionHeader(title: "Recent")
-            ForEach(model.containers.prefix(5)) { container in
-                NavigationLink {
-                    ContainerDetailView(container: container)
-                } label: {
-                    ContainerRow(container: container)
+            SectionHeader(title: "Host")
+            Card {
+                VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                    InfoRow(label: "Docker", value: info.dockerVersion ?? "—", monospaced: true)
+                    HairlineDivider()
+                    InfoRow(label: "OS", value: info.osName ?? "—")
+                    HairlineDivider()
+                    InfoRow(label: "Memory", value: Format.bytes(info.memTotalBytes), monospaced: true)
+                    HairlineDivider()
+                    InfoRow(label: "CPUs", value: "\(info.cpuCount)", monospaced: true)
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -137,15 +285,21 @@ struct DashboardView: View {
     }
 
     private func publishWidgetSnapshot() {
-        let name = appState.isDemoMode ? "Demo" : (appState.selectedServer?.name ?? "Longshore")
-        let top = model.containers.prefix(6).map {
+        let top = model.recentContainers.prefix(6).map {
             SnapshotContainer(name: $0.displayName, running: $0.state.isRunning)
         }
+        let cores = max(model.info?.cpuCount ?? 1, 1)
+        let cpuFrac = model.usage?.cpuFraction(cpuCount: cores)
+        let memFrac = model.usage?.memFraction
         let snapshot = LongshoreSnapshot(
-            serverName: name,
+            serverName: appState.activeServerTitle,
+            environmentName: appState.currentEnvironmentName,
             running: model.runningCount,
-            stopped: max(0, model.totalCount - model.runningCount),
+            stopped: model.stoppedCount,
             images: model.info?.imagesCount ?? 0,
+            updatesAvailable: model.updatesAvailableCount,
+            cpuFraction: cpuFrac,
+            memFraction: memFrac,
             top: Array(top),
             updated: Date()
         )
@@ -153,33 +307,60 @@ struct DashboardView: View {
     }
 }
 
-// MARK: - Small shared rows
+// MARK: - Compact Container Row (shared by Dashboard + Containers)
 
-struct InfoRow: View {
-    let label: String
-    let value: String
+struct CompactContainerRow: View {
+    let container: DockerContainer
+    var cpuPercent: Double?
+
     var body: some View {
-        HStack {
-            Text(label).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).fontWeight(.medium).multilineTextAlignment(.trailing)
+        HStack(spacing: Theme.Spacing.md) {
+            StatusDot(state: container.state, size: 9)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(container.displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let stack = container.stackName {
+                        Text(stack)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Theme.Color.surfaceRaised)
+                            .clipShape(Capsule())
+                    }
+                }
+
+                Text(container.image)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: Theme.Spacing.sm)
+
+            trailingBadge
         }
-        .font(.subheadline)
+        .opacity(container.state == .exited || container.state == .dead ? 0.62 : 1)
+        .contentShape(Rectangle())
     }
-}
 
-struct ErrorBanner: View {
-    let message: String
-    var body: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-            Text(message).font(.footnote)
+    @ViewBuilder
+    private var trailingBadge: some View {
+        if container.updateAvailable {
+            Pill(text: "UPDATE", tint: Theme.Color.accent, filled: true, systemImage: "arrow.up")
+        } else if container.state.isRunning, let cpu = cpuPercent {
+            Text(Format.cpu(cpu))
+                .font(.caption.monospaced().weight(.medium))
+                .foregroundStyle(.secondary)
+        } else {
+            Text(container.state.label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(container.state == .paused ? Theme.Color.paused : .secondary)
         }
-        .foregroundStyle(Theme.Color.error)
-        .padding(Theme.Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Color.error.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm))
     }
 }
 

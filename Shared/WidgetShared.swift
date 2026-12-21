@@ -5,22 +5,30 @@ import WidgetKit
 
 // MARK: - Shared snapshot (no app-only dependencies)
 //
-// This file is compiled into BOTH the app and the widget extension. It is kept
-// deliberately free of SwiftUI / app model types so the widget target stays small.
-// The app converts its live models into a `LongshoreSnapshot` and writes it to a
-// shared App Group container; the widget reads it back.
+// Compiled into BOTH the app and the widget extension. Backward-compatible
+// defaults allow older cached snapshots to decode cleanly after upgrades.
 
 struct LongshoreSnapshot: Codable, Hashable {
     var serverName: String
+    var environmentName: String?
     var running: Int
     var stopped: Int
     var images: Int
+    var updatesAvailable: Int?
+    var cpuFraction: Double?
+    var memFraction: Double?
     var top: [SnapshotContainer]
     var updated: Date
 
     static let placeholder = LongshoreSnapshot(
-        serverName: "Homelab",
-        running: 9, stopped: 3, images: 24,
+        serverName: "homeserv",
+        environmentName: "Local",
+        running: 9,
+        stopped: 3,
+        images: 24,
+        updatesAvailable: 2,
+        cpuFraction: 0.18,
+        memFraction: 0.39,
         top: [
             .init(name: "ocis", running: true),
             .init(name: "traefik", running: true),

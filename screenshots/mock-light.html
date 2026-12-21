@@ -1,0 +1,222 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{
+--bg:#F2F5F9;--bgtop:#E2F4F1;--card:#FFFFFF;--raised:#F1F5F9;--line:rgba(15,23,42,.08);--line2:rgba(15,23,42,.13);
+--ink:#0F172A;--sub:#475569;--sub2:#64748B;--acc:#0DA895;--accink:#FFFFFF;--accsoft:#E2F6F2;--accline:rgba(13,168,149,.32);
+--ind:#5B61E6;--run:#15A34A;--amb:#CA7A04;--slate:#64748B;--red:#DC5050;--console:#0F172A;--track:rgba(15,23,42,.08);
+--shadow:0 3px 10px rgba(15,23,42,.05);
+--sans:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;--disp:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;
+--mono:'Cascadia Code','Consolas','DejaVu Sans Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E8EEF5;font-family:var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:center}
+.stage{padding:30px 24px;display:inline-flex;flex-direction:column;align-items:center;gap:14px}
+.caption{font-size:13px;font-weight:600;color:var(--sub);letter-spacing:.2px}
+.phone{position:relative;width:330px;height:712px;border-radius:52px;background:#1A2028;
+border:1px solid #353E49;box-shadow:0 2px 0 rgba(255,255,255,.12) inset,0 28px 58px -18px rgba(15,23,42,.28);padding:11px}
+.island{position:absolute;top:19px;left:50%;transform:translateX(-50%);width:96px;height:28px;background:#090C10;border-radius:16px;z-index:9}
+.scr{position:relative;width:100%;height:100%;border-radius:42px;overflow:hidden;background:
+radial-gradient(130% 60% at 50% -10%,var(--bgtop) 0%,var(--bg) 52%);color:var(--ink);display:flex;flex-direction:column}
+.sb{display:flex;justify-content:space-between;align-items:center;padding:16px 26px 0;height:50px;flex:none}
+.sb .t{font-size:14px;font-weight:600;letter-spacing:.2px;color:var(--ink)}
+.sb .ic{display:flex;gap:7px;align-items:center;color:var(--ink)}
+.body{flex:1;padding:2px 16px 0;overflow:hidden}
+.tabs{flex:none;display:flex;justify-content:space-around;align-items:center;padding:10px 12px 22px;border-top:1px solid var(--line);
+background:rgba(255,255,255,.86);backdrop-filter:blur(12px)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:4px;color:#64748B;font-size:9.5px;font-weight:600;letter-spacing:.2px}
+.tab.on{color:var(--acc)}
+svg{display:block}
+.i{width:22px;height:22px;stroke:currentColor;stroke-width:1.9;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)}
+.hair{height:1px;background:var(--line);margin:0 12px}
+.mono{font-family:var(--mono);letter-spacing:-.2px}
+.dot{width:8.5px;height:8.5px;border-radius:50%;flex:none}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;letter-spacing:.3px;padding:3.5px 9px;border-radius:999px}
+.title{font-family:var(--disp);font-weight:700;letter-spacing:-.5px}
+.num{font-family:var(--disp);font-weight:700;letter-spacing:-.8px;font-feature-settings:"tnum"}
+.sec{font-size:10.5px;font-weight:700;letter-spacing:1.2px;color:var(--sub2)}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--accsoft);border:1px solid var(--accline);color:var(--acc);
+font-size:12px;font-weight:600;padding:6px 11px;border-radius:999px}
+.sub{color:var(--sub)}
+.btnP{background:var(--acc);color:var(--accink);font-weight:700;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:7px}
+</style></head><body>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="chd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="chl" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+<symbol id="chr" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="2.2"/><rect x="3.5" y="13" width="17" height="7" rx="2.2"/><circle cx="7.3" cy="7.5" r=".7" fill="currentColor" stroke="none"/><circle cx="7.3" cy="16.5" r=".7" fill="currentColor" stroke="none"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2.5 12H5M19 12h2.5M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></symbol>
+<symbol id="half" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.4" fill="currentColor" stroke="none"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><rect x="7" y="6" width="3.6" height="12" rx="1.3" fill="currentColor" stroke="none"/><rect x="13.4" y="6" width="3.6" height="12" rx="1.3" fill="currentColor" stroke="none"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 1 0-.9 4.6"/><path d="M20 4v6h-6"/></symbol>
+<symbol id="term" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="M8 10l2.6 2-2.6 2"/><path d="M13 15h4"/></symbol>
+<symbol id="doc" viewBox="0 0 24 24"><rect x="5.5" y="3.5" width="13" height="17" rx="2.6"/><path d="M9 8.5h6M9 12h6M9 15.5h4"/></symbol>
+<symbol id="plug" viewBox="0 0 24 24"><path d="M12 3v4"/><rect x="7.5" y="7" width="9" height="7" rx="2.5"/><path d="M12 14v3a3 3 0 0 1-3 3H7"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V6M6 11l6-6 6 6"/></symbol>
+<symbol id="upc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 15.5v-7M9 11l3-3 3 3"/></symbol>
+<symbol id="arr" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></symbol>
+<symbol id="layers" viewBox="0 0 24 24"><path d="M12 3.5l8.5 4.5-8.5 4.5L3.5 8z"/><path d="M4 12.5l8 4.3 8-4.3"/></symbol>
+<symbol id="box" viewBox="0 0 24 24"><path d="M12 3l8 4.3v9.4L12 21l-8-4.3V7.3z"/><path d="M4 7.5l8 4.3 8-4.3M12 21v-9.2"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2.2"/></symbol>
+<symbol id="disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></symbol>
+<symbol id="dots" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.6" fill="currentColor" stroke="none"/></symbol>
+<symbol id="drive" viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="12" rx="3"/><path d="M3.5 14h17"/><circle cx="16.5" cy="16" r=".8" fill="currentColor" stroke="none"/></symbol>
+<symbol id="net" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="2.2"/><circle cx="6" cy="17.5" r="2.2"/><circle cx="18" cy="17.5" r="2.2"/><path d="M12 7.7V12m0 0l-4.5 3.8M12 12l4.5 3.8"/></symbol>
+<symbol id="spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></symbol>
+<symbol id="wifi" viewBox="0 0 24 24"><path d="M2.5 8.5a15 15 0 0 1 19 0"/><path d="M5.5 12a10.5 10.5 0 0 1 13 0"/><path d="M8.5 15.3a6 6 0 0 1 7 0"/><circle cx="12" cy="19" r="1.1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="batt" viewBox="0 0 24 24"><rect x="2.5" y="8" width="17" height="10" rx="2.6"/><rect x="4.4" y="9.9" width="11" height="6.2" rx="1.2" fill="currentColor" stroke="none"/><path d="M21.5 11.5v3" stroke-width="2.4"/></symbol>
+<symbol id="sig" viewBox="0 0 24 24"><rect x="2" y="13" width="3.4" height="6" rx="1" fill="currentColor" stroke="none"/><rect x="7.2" y="9.5" width="3.4" height="9.5" rx="1" fill="currentColor" stroke="none"/><rect x="12.4" y="6" width="3.4" height="13" rx="1" fill="currentColor" stroke="none"/><rect x="17.6" y="3" width="3.4" height="16" rx="1" fill="currentColor" stroke="none"/></symbol>
+</defs></svg>
+
+<div class="row">
+
+<!-- ============ 1. LIGHT DASHBOARD ============ -->
+<div class="stage"><div class="phone"><div class="island"></div><div class="scr">
+  <div class="sb"><div class="t">9:41</div><div class="ic"><svg class="i" style="width:17px;height:17px"><use href="#sig"/></svg><svg class="i" style="width:17px;height:17px"><use href="#wifi"/></svg><svg class="i" style="width:24px;height:17px"><use href="#batt"/></svg></div></div>
+  <div class="body">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin:4px 2px 0">
+      <span class="chip"><span class="dot" style="width:7px;height:7px;background:var(--run)"></span>Local<svg class="i" style="width:13px;height:13px"><use href="#chd"/></svg></span>
+      <div style="display:flex;gap:12px;color:var(--sub)"><svg class="i" style="width:19px;height:19px;color:var(--acc)"><use href="#sun"/></svg><svg class="i" style="width:19px;height:19px"><use href="#server"/></svg></div>
+    </div>
+    <div class="title" style="font-size:25px;margin:10px 2px 1px">homeserv</div>
+    <div class="sub" style="font-size:12px;margin:0 2px 10px">Local · 12 containers</div>
+
+    <div class="card" style="padding:13px 10px;display:flex;justify-content:space-around;align-items:center">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:5px">
+        <div style="position:relative;width:88px;height:88px">
+          <svg width="88" height="88" viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="var(--track)" stroke-width="12"/><circle cx="60" cy="60" r="50" fill="none" stroke="var(--acc)" stroke-width="12" stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="257" transform="rotate(-90 60 60)"/></svg>
+          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center"><div class="num" style="font-size:22px">18<span style="font-size:12px;color:var(--sub)">%</span></div><div class="sec" style="font-size:8px;margin-top:1px">CPU</div></div>
+        </div>
+        <div class="mono sub" style="font-size:10px">8 cores</div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:5px">
+        <div style="position:relative;width:88px;height:88px">
+          <svg width="88" height="88" viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="var(--track)" stroke-width="12"/><circle cx="60" cy="60" r="50" fill="none" stroke="var(--ind)" stroke-width="12" stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="192" transform="rotate(-90 60 60)"/></svg>
+          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center"><div class="num" style="font-size:22px">39<span style="font-size:12px;color:var(--sub)">%</span></div><div class="sec" style="font-size:8px;margin-top:1px">MEMORY</div></div>
+        </div>
+        <div class="mono sub" style="font-size:10px">6.2 / 16.0 GB</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:9px">
+      <div class="card" style="padding:9px 9px"><svg class="i" style="width:14px;height:14px;color:var(--run)"><use href="#play"/></svg><div class="num" style="font-size:19px;margin-top:3px">9</div><div class="sub" style="font-size:10px">Running</div></div>
+      <div class="card" style="padding:9px 9px"><svg class="i" style="width:14px;height:14px;color:var(--slate)"><use href="#stop"/></svg><div class="num" style="font-size:19px;margin-top:3px">3</div><div class="sub" style="font-size:10px">Stopped</div></div>
+      <div class="card" style="padding:9px 9px"><svg class="i" style="width:14px;height:14px;color:var(--ind)"><use href="#disc"/></svg><div class="num" style="font-size:19px;margin-top:3px">24</div><div class="sub" style="font-size:10px">Images</div></div>
+      <div class="card" style="padding:9px 9px"><svg class="i" style="width:14px;height:14px;color:var(--acc)"><use href="#layers"/></svg><div class="num" style="font-size:19px;margin-top:3px">6</div><div class="sub" style="font-size:10px">Stacks</div></div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:10px;background:var(--accsoft);border:1px solid var(--accline);border-radius:14px;padding:9px 12px;margin-top:9px">
+      <svg class="i" style="width:18px;height:18px;color:var(--acc)"><use href="#upc"/></svg>
+      <div style="flex:1"><div style="font-size:11.5px;font-weight:700">2 container updates ready</div><div class="sub" style="font-size:9.8px">Tap to review or update all images</div></div>
+      <svg class="i" style="width:14px;height:14px;color:var(--acc)"><use href="#chr"/></svg>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;margin:11px 4px 6px">
+      <span class="sec">RECENT</span>
+      <span style="font-size:11px;font-weight:600;color:var(--acc)">See all</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:10px;padding:9.5px 12px"><span class="dot" style="background:var(--run)"></span><div style="flex:1"><div style="font-size:13px;font-weight:600">ocis</div><div class="mono sub" style="font-size:10px">owncloud/ocis:latest</div></div><span class="pill" style="background:var(--acc);color:var(--accink)"><svg class="i" style="width:10px;height:10px;stroke-width:2.6"><use href="#up"/></svg>UPDATE</span></div>
+      <div class="hair"></div>
+      <div style="display:flex;align-items:center;gap:10px;padding:9.5px 12px"><span class="dot" style="background:var(--run)"></span><div style="flex:1"><div style="font-size:13px;font-weight:600">traefik</div><div class="mono sub" style="font-size:10px">traefik:v3.1</div></div><span class="mono sub" style="font-size:11px">1.9%</span></div>
+      <div class="hair"></div>
+      <div style="display:flex;align-items:center;gap:10px;padding:9.5px 12px"><span class="dot" style="background:var(--amb)"></span><div style="flex:1"><div style="font-size:13px;font-weight:600">grafana</div><div class="mono sub" style="font-size:10px">grafana/grafana:latest</div></div><span style="color:var(--amb);font-size:11px;font-weight:600">Paused</span></div>
+    </div>
+  </div>
+  <div class="tabs"><div class="tab on"><svg class="i"><use href="#grid"/></svg>Overview</div><div class="tab"><svg class="i"><use href="#box"/></svg>Containers</div><div class="tab"><svg class="i"><use href="#layers"/></svg>Stacks</div><div class="tab"><svg class="i"><use href="#disc"/></svg>Images</div><div class="tab"><svg class="i"><use href="#dots"/></svg>More</div></div>
+</div></div><div class="caption">Overview Dashboard (Light Mode)</div></div>
+
+<!-- ============ 2. LIGHT CONTAINER DETAIL ============ -->
+<div class="stage"><div class="phone"><div class="island"></div><div class="scr">
+  <div class="sb"><div class="t">9:41</div><div class="ic"><svg class="i" style="width:17px;height:17px"><use href="#sig"/></svg><svg class="i" style="width:17px;height:17px"><use href="#wifi"/></svg><svg class="i" style="width:24px;height:17px"><use href="#batt"/></svg></div></div>
+  <div class="body">
+    <div style="display:flex;align-items:center;gap:8px;margin:2px 0 2px"><svg class="i" style="width:20px;height:20px;color:var(--acc)"><use href="#chl"/></svg><div class="title" style="font-size:19px;flex:1">ocis</div><span class="pill" style="background:rgba(21,163,74,.12);color:var(--run);border:1px solid rgba(21,163,74,.28)"><span class="dot" style="width:6px;height:6px;background:var(--run)"></span>Running</span></div>
+    <div style="display:flex;align-items:center;gap:7px;margin:0 0 11px 28px"><span class="mono sub" style="font-size:10.5px">owncloud/ocis:latest · Up 3d</span><span class="pill" style="font-size:9px;padding:2px 7px;background:rgba(21,163,74,.12);color:var(--run)">Healthy</span></div>
+    <div class="btnP" style="padding:12px;font-size:13px"><svg class="i" style="width:17px;height:17px"><use href="#upc"/></svg>Update container</div>
+    <div class="card" style="padding:14px;margin-top:11px">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span class="sec" style="font-size:9.5px">CPU</span><div style="display:flex;align-items:center;gap:10px"><svg width="64" height="18" viewBox="0 0 64 18"><path d="M0 14 L10 12 L20 15 L30 9 L40 11 L50 6 L64 8 L64 18 L0 18 Z" fill="rgba(13,168,149,.16)"/><path d="M0 14 L10 12 L20 15 L30 9 L40 11 L50 6 L64 8" fill="none" stroke="var(--acc)" stroke-width="1.8" stroke-linecap="round"/></svg><span class="num" style="font-size:15px">4.2<span style="font-size:10px;color:var(--sub)">%</span></span></div></div>
+      <div style="height:7px;background:var(--track);border-radius:5px;margin:7px 0 13px"><div style="width:12%;height:7px;background:var(--acc);border-radius:5px"></div></div>
+      <div style="display:flex;justify-content:space-between;align-items:center"><span class="sec" style="font-size:9.5px">MEMORY</span><div style="display:flex;align-items:center;gap:8px"><svg width="56" height="18" viewBox="0 0 56 18"><path d="M0 11 L11 10 L22 10 L33 9 L44 8 L56 9 L56 18 L0 18 Z" fill="rgba(91,97,230,.15)"/><path d="M0 11 L11 10 L22 10 L33 9 L44 8 L56 9" fill="none" stroke="var(--ind)" stroke-width="1.8" stroke-linecap="round"/></svg><span class="mono sub" style="font-size:10.5px">312 MB / 2 GB</span></div></div>
+      <div style="height:7px;background:var(--track);border-radius:5px;margin-top:7px"><div style="width:16%;height:7px;background:var(--ind);border-radius:5px"></div></div>
+    </div>
+    <div class="sec" style="margin:13px 4px 7px">ACTIONS</div>
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:7px">
+      <div class="card" style="padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--acc)"><svg class="i" style="width:17px;height:17px"><use href="#refresh"/></svg><span style="font-size:8.5px;font-weight:600">Restart</span></div>
+      <div class="card" style="padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--acc)"><svg class="i" style="width:17px;height:17px"><use href="#stop"/></svg><span style="font-size:8.5px;font-weight:600">Stop</span></div>
+      <div class="card" style="padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--acc)"><svg class="i" style="width:17px;height:17px"><use href="#pause"/></svg><span style="font-size:8.5px;font-weight:600">Pause</span></div>
+      <div class="card" style="padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--acc)"><svg class="i" style="width:17px;height:17px"><use href="#term"/></svg><span style="font-size:8.5px;font-weight:600">Shell</span></div>
+      <div class="card" style="padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--acc)"><svg class="i" style="width:17px;height:17px"><use href="#doc"/></svg><span style="font-size:8.5px;font-weight:600">Logs</span></div>
+    </div>
+    <div class="sec" style="margin:13px 4px 6px">PORTS &amp; MOUNTS</div>
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:9px;padding:10px 13px"><svg class="i" style="width:15px;height:15px;color:var(--sub)"><use href="#plug"/></svg><span class="mono" style="font-size:12px">9200</span><svg class="i" style="width:13px;height:13px;color:var(--sub2)"><use href="#arr"/></svg><span class="mono" style="font-size:12px">9200</span><span style="flex:1"></span><span class="mono sub" style="font-size:10.5px">tcp</span></div>
+      <div class="hair"></div>
+      <div style="display:flex;align-items:center;gap:9px;padding:10px 13px"><svg class="i" style="width:15px;height:15px;color:var(--acc)"><use href="#drive"/></svg><div style="flex:1"><div class="mono" style="font-size:11px">/var/lib/ocis</div><div class="mono sub" style="font-size:9.5px">ocis_data</div></div><span class="pill" style="font-size:9px;padding:2px 7px;background:rgba(21,163,74,.12);color:var(--run)">RW</span></div>
+    </div>
+    <div class="sec" style="margin:12px 4px 6px">NETWORKS</div>
+    <div class="card" style="display:flex;align-items:center;gap:9px;padding:10px 13px"><svg class="i" style="width:15px;height:15px;color:var(--ind)"><use href="#net"/></svg><span style="font-size:12.5px;font-weight:600">edge</span><span style="flex:1"></span><span class="mono sub" style="font-size:11px">172.20.0.14</span></div>
+  </div>
+  <div class="tabs"><div class="tab"><svg class="i"><use href="#grid"/></svg>Overview</div><div class="tab on"><svg class="i"><use href="#box"/></svg>Containers</div><div class="tab"><svg class="i"><use href="#layers"/></svg>Stacks</div><div class="tab"><svg class="i"><use href="#disc"/></svg>Images</div><div class="tab"><svg class="i"><use href="#dots"/></svg>More</div></div>
+</div></div><div class="caption">Container Detail (Light Mode)</div></div>
+
+<!-- ============ 3. MORE + APPEARANCE SWITCHER ============ -->
+<div class="stage"><div class="phone"><div class="island"></div><div class="scr">
+  <div class="sb"><div class="t">9:41</div><div class="ic"><svg class="i" style="width:17px;height:17px"><use href="#sig"/></svg><svg class="i" style="width:17px;height:17px"><use href="#wifi"/></svg><svg class="i" style="width:24px;height:17px"><use href="#batt"/></svg></div></div>
+  <div class="body">
+    <div class="title" style="font-size:25px;margin:4px 2px 12px">More</div>
+
+    <div class="sec" style="margin:0 4px 7px">APPEARANCE</div>
+    <div class="card" style="padding:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:5px;padding:11px 0;border-radius:12px;background:var(--accsoft);border:1.5px solid var(--accline);color:var(--acc)">
+        <svg class="i" style="width:18px;height:18px"><use href="#sun"/></svg>
+        <span style="font-size:11px;font-weight:700">Light</span>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:5px;padding:11px 0;border-radius:12px;background:var(--raised);border:1px solid var(--line);color:var(--sub)">
+        <svg class="i" style="width:18px;height:18px"><use href="#moon"/></svg>
+        <span style="font-size:11px;font-weight:600">Dark</span>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:5px;padding:11px 0;border-radius:12px;background:var(--raised);border:1px solid var(--line);color:var(--sub)">
+        <svg class="i" style="width:18px;height:18px"><use href="#half"/></svg>
+        <span style="font-size:11px;font-weight:600">System</span>
+      </div>
+    </div>
+
+    <div class="sec" style="margin:15px 4px 7px">RESOURCES</div>
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:11px;padding:12px 14px"><svg class="i" style="width:18px;height:18px;color:var(--acc)"><use href="#drive"/></svg><span style="flex:1;font-size:13.5px;font-weight:500">Volumes</span><svg class="i" style="width:15px;height:15px;color:var(--sub2)"><use href="#chr"/></svg></div>
+      <div class="hair"></div>
+      <div style="display:flex;align-items:center;gap:11px;padding:12px 14px"><svg class="i" style="width:18px;height:18px;color:var(--ind)"><use href="#net"/></svg><span style="flex:1;font-size:13.5px;font-weight:500">Networks</span><svg class="i" style="width:15px;height:15px;color:var(--sub2)"><use href="#chr"/></svg></div>
+    </div>
+
+    <div class="sec" style="margin:15px 4px 7px">HOSTS (HAWSER)</div>
+    <div class="card" style="display:flex;align-items:center;gap:11px;padding:12px 14px">
+      <svg class="i" style="width:18px;height:18px;color:var(--acc)"><use href="#server"/></svg>
+      <span style="flex:1;font-size:13.5px;font-weight:500">Environments</span>
+      <span class="sub" style="font-size:12px">Local</span>
+      <svg class="i" style="width:15px;height:15px;color:var(--sub2)"><use href="#chr"/></svg>
+    </div>
+
+    <div class="sec" style="margin:15px 4px 7px">MAINTENANCE &amp; TELEMETRY</div>
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:11px;padding:12px 14px;color:var(--red)"><svg class="i" style="width:18px;height:18px"><use href="#spark"/></svg><span style="flex:1;font-size:13.5px;font-weight:500">Prune Unused System Data</span></div>
+      <div class="hair"></div>
+      <div style="display:flex;align-items:center;gap:11px;padding:12px 14px"><span style="flex:1;font-size:13.5px;font-weight:500">Stats Poll Interval</span><span class="sub" style="font-size:12px;display:flex;align-items:center;gap:4px">2 seconds<svg class="i" style="width:13px;height:13px"><use href="#chd"/></svg></span></div>
+    </div>
+
+    <div class="sec" style="margin:15px 4px 7px">CONNECTION</div>
+    <div class="card" style="display:flex;align-items:center;gap:11px;padding:12px 14px">
+      <svg class="i" style="width:18px;height:18px;color:var(--sub)"><use href="#server"/></svg>
+      <span style="flex:1;font-size:13.5px;font-weight:500">Servers</span>
+      <span class="sub" style="font-size:12px">homeserv</span>
+      <svg class="i" style="width:15px;height:15px;color:var(--sub2)"><use href="#chr"/></svg>
+    </div>
+  </div>
+  <div class="tabs"><div class="tab"><svg class="i"><use href="#grid"/></svg>Overview</div><div class="tab"><svg class="i"><use href="#box"/></svg>Containers</div><div class="tab"><svg class="i"><use href="#layers"/></svg>Stacks</div><div class="tab"><svg class="i"><use href="#disc"/></svg>Images</div><div class="tab on"><svg class="i"><use href="#dots"/></svg>More</div></div>
+</div></div><div class="caption">More &amp; Light / Dark / System Switcher</div></div>
+
+</div>
+</body></html>

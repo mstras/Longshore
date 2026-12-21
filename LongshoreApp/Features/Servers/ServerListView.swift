@@ -9,26 +9,50 @@ struct ServerListView: View {
         List {
             if appState.isDemoMode {
                 Section {
-                    Label("Demo Mode", systemImage: "play.circle.fill")
-                        .foregroundStyle(Theme.Color.accent)
+                    HStack {
+                        Label("Demo Mode Active", systemImage: "play.circle.fill")
+                            .foregroundStyle(Theme.Color.accent)
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if !appState.servers.isEmpty {
+                            Button("Exit") {
+                                appState.select(appState.servers.first?.id)
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                    }
                 }
             }
 
             Section("Servers") {
                 ForEach(appState.servers) { server in
                     Button {
+                        Haptics.selection()
                         appState.select(server.id)
                     } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(server.name).foregroundStyle(.primary)
-                                Text(server.displayHost)
-                                    .font(.caption)
+                        HStack(spacing: Theme.Spacing.md) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(server.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    if !server.pinnedCertificatePEM.isEmpty {
+                                        Image(systemName: "lock.shield.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(Theme.Color.running)
+                                    } else if server.allowInsecureTLS {
+                                        Image(systemName: "exclamationmark.shield")
+                                            .font(.caption2)
+                                            .foregroundStyle(Theme.Color.paused)
+                                    }
+                                }
+                                Text("\(server.displayHost) · \(server.authMethod.label)")
+                                    .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
                             if server.id == appState.selectedServerID && !appState.isDemoMode {
-                                Image(systemName: "checkmark")
+                                Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(Theme.Color.accent)
                             }
                         }
@@ -48,6 +72,17 @@ struct ServerListView: View {
                     showingAdd = true
                 } label: {
                     Label("Add Server", systemImage: "plus")
+                }
+            }
+
+            if !appState.isDemoMode {
+                Section {
+                    Button {
+                        Haptics.impact(.light)
+                        appState.enterDemoMode()
+                    } label: {
+                        Label("Explore Demo Mode", systemImage: "sparkles")
+                    }
                 }
             }
         }
