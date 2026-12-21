@@ -1,0 +1,86 @@
+# Codemagic CI/CD — build Longshore and ship it to TestFlight.
+# No Mac required: this runs on a Codemagic-hosted macOS machine.
+#
+# One-time setup lives in docs/CODEMAGIC_SETUP.md. In short you need:
+#   - an App Store Connect API key added to Codemagic, named exactly "LongshoreASC"
+#   - the App Group `group.pro.longshore.ios` enabled on BOTH App IDs
+#   - the app record created in App Store Connect
+#
+# Trigger: open the workflow in Codemagic and press "Start new build",
+# or push a tag like v1.3.0 (see triggering block below).
+
+workflows:
+  ios-testflight:
+    name: Longshore → TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+
+    # The App Store Connect API key you add in Codemagic → Teams → Integrations.
+    # The name here must match the integration name exactly.
+    integrations:
+      app_store_connect: LongshoreASC
+
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "Longshore.xcodeproj"
+        XCODE_SCHEME: "Longshore"
+        APP_BUNDLE_ID: "pro.longshore.ios"
+        WIDGET_BUNDLE_ID: "pro.longshore.ios.widgets"
+        # Numeric Apple ID of the app (App Store Connect → App → App Information →
+        # "Apple ID"). Fill this in to auto-increment the build number from the
+        # latest TestFlight build. Leave blank to use project.yml's value as-is.
+        APP_STORE_APP_ID: ""
+
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: "v*"
+          include: true
+
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+
+      - name: Generate Xcode project from project.yml
+        script: xcodegen generate
+
+      - name: Fetch signing files (app + widget) and install them
+        script: |
+          set -e
+          # Creates the App IDs + App Store provisioning profiles if missing,
+          # and the distribution certificate, all via the API key integration.
+          app-store-connect fetch-signing-files "$APP_BUNDLE_ID" \
+            --type IOS_APP_STORE --create
+          app-store-connect fetch-signing-files "$WIDGET_BUNDLE_ID" \
+            --type IOS_APP_STORE --create
+          keychain initialize
+          keychain add-certificates
+          xcode-project use-profiles
+
+      - name: Set build number from TestFlight
+        script: |
+          set -e
+          if [ -n "$APP_STORE_APP_ID" ]; then
+            LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APP_ID" || echo 0)
+            agvtool new-version -all $(( LATEST + 1 ))
+          else
+            echo "APP_STORE_APP_ID not set — keeping CURRENT_PROJECT_VERSION from project.yml."
+          fi
+
+      - name: Build IPA
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        # Not submitting for App Store review — TestFlight only.
