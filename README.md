@@ -20,13 +20,13 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
     <td align="center"><img src="screenshots/environments.png" width="200"><br><sub>Hawser hosts</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="screenshots/detail.png" width="200"><br><sub>Container detail</sub></td>
-    <td align="center"><img src="screenshots/terminal.png" width="200"><br><sub>Terminal / exec</sub></td>
+    <td align="center"><img src="screenshots/detail.png" width="200"><br><sub>Container detail &amp; inspect</sub></td>
     <td align="center"><img src="screenshots/logs.png" width="200"><br><sub>Live logs</sub></td>
+    <td align="center"><img src="screenshots/terminal.png" width="200"><br><sub>Terminal / exec</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="screenshots/new-container.png" width="200"><br><sub>Create / recreate</sub></td>
-    <td></td>
+    <td align="center"><img src="screenshots/stack-detail.png" width="200"><br><sub>Stack detail &amp; compose</sub></td>
+    <td align="center"><img src="screenshots/images.png" width="200"><br><sub>Images &amp; reclaim</sub></td>
     <td></td>
   </tr>
 </table>
@@ -35,8 +35,7 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
 
 <table>
   <tr>
-    <td align="center"><img src="screenshots/widgets.png" width="420"><br><sub>Home screen — small &amp; medium</sub></td>
-    <td align="center"><img src="screenshots/control-center.png" width="130"><br><sub>Control Center (iOS 18)</sub></td>
+    <td align="center"><img src="screenshots/widgets.png" width="240"><br><sub>Home Screen, Lock Screen &amp; Control Center widgets</sub></td>
   </tr>
 </table>
 

@@ -18,6 +18,8 @@ const path = require('path');
   const browser = await chromium.launch();
   const page = await browser.newPage({ deviceScaleFactor: 3 });
   await page.goto('file://' + path.resolve(input), { waitUntil: 'networkidle' });
+  // hide the on-screen dev labels so README shots are clean phone-only frames
+  await page.addStyleTag({ content: '.caption{display:none!important}' });
   await page.waitForTimeout(300); // let webfonts settle
 
   for (const el of await page.$$('.shot')) {
