@@ -20,13 +20,13 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
     <td align="center"><img src="screenshots/environments.png" width="200"><br><sub>Hawser hosts</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="screenshots/detail.png" width="200"><br><sub>Container detail</sub></td>
-    <td align="center"><img src="screenshots/terminal.png" width="200"><br><sub>Terminal / exec</sub></td>
+    <td align="center"><img src="screenshots/detail.png" width="200"><br><sub>Container detail &amp; inspect</sub></td>
     <td align="center"><img src="screenshots/logs.png" width="200"><br><sub>Live logs</sub></td>
+    <td align="center"><img src="screenshots/terminal.png" width="200"><br><sub>Terminal / exec</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="screenshots/new-container.png" width="200"><br><sub>Create / recreate</sub></td>
-    <td></td>
+    <td align="center"><img src="screenshots/stack-detail.png" width="200"><br><sub>Stack detail &amp; compose</sub></td>
+    <td align="center"><img src="screenshots/images.png" width="200"><br><sub>Images &amp; reclaim</sub></td>
     <td></td>
   </tr>
 </table>
@@ -35,8 +35,17 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
 
 <table>
   <tr>
-    <td align="center"><img src="screenshots/widgets.png" width="420"><br><sub>Home screen — small &amp; medium</sub></td>
-    <td align="center"><img src="screenshots/control-center.png" width="130"><br><sub>Control Center (iOS 18)</sub></td>
+    <td align="center"><img src="screenshots/widgets.png" width="240"><br><sub>Home Screen, Lock Screen &amp; Control Center widgets</sub></td>
+  </tr>
+</table>
+
+**Light mode**
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/dashboard-light.png" width="200"><br><sub>Dashboard</sub></td>
+    <td align="center"><img src="screenshots/detail-light.png" width="200"><br><sub>Container detail</sub></td>
+    <td align="center"><img src="screenshots/more-light.png" width="200"><br><sub>Appearance switcher</sub></td>
   </tr>
 </table>
 
@@ -47,18 +56,19 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
 | Area | Feature |
 |------|---------|
 | **Servers** | Add/edit multiple Dockhand servers, API-token or username/password auth, self-signed TLS toggle, secrets stored in the **Keychain**, connection test |
-| **Dashboard** | Running/total containers, image count, CPU count, memory, Docker/OS version, recent containers, plus a **live CPU/memory usage** card aggregated from container stats |
-| **Updates** | "Check for updates" button, an **update-available** badge on affected containers, and one-tap **update all** or update a single container (from the list, swipe action, or detail screen) |
-| **Containers** | Searchable + filterable list, swipe to start/stop/restart, status colour rail |
-| **Container detail** | Live CPU/memory polling, actions (start, stop, restart, pause, unpause, kill, remove) with confirmation, ports, stack |
-| **Terminal / exec** | Interactive shell session over WebSocket (`/bin/sh`, `bash`, `ash`), input echo, demo shell offline |
-| **Create / recreate** | Form to run a new container — image, name, restart policy, port mappings, env vars, volume binds; "Duplicate / Recreate" prefills from an existing container |
-| **Logs** | Live WebSocket streaming, level filter (info/debug/warn/error/fatal/trace), colourised, autoscroll |
-| **Stacks** | Compose stack list with start/stop |
-| **Images / Volumes / Networks** | Browse with sizes, drivers, mountpoints |
-| **Multi-host (Hawser)** | One Dockhand instance can front several Docker hosts via Hawser. Longshore lists them as environments and shows a host switcher in the toolbar (Dashboard + Containers) and in **More ▸ Environments**; switching reloads every tab against the selected host |
-| **Widgets** | Home-screen widget (small + medium) showing running count and top containers; Control Center widget (iOS 18+) that opens the app. Fed by an App Group snapshot the app writes on refresh |
-| **Demo mode** | Explore the whole app with bundled sample data — no server required |
+| **Dashboard** | Animated live CPU/Memory rings with core & GB readouts, 4-up tappable KPI strip (Running/Stopped/Images/Stacks), pending updates callout, recent containers with live CPU%, and host info |
+| **Updates** | "Check for updates" button, **update-available** pill on affected containers, confirmation-guarded **update all**, or single-container update (list, swipe action, context menu, or detail screen) |
+| **Containers** | Searchable + filterable chip bar (All/Running/Stopped/Updates) with counts, sort menu, swipe actions, rich context menus, live CPU% readout, and floating `+` create button |
+| **Container detail** | Live-refreshing state, CPU/memory bars with rolling **sparklines**, 5-up quick action bar, **Container Inspect** (ports with tap-to-copy, volume mounts with RW/RO, networks & IPs, secret-masked env vars, restart policy & command) |
+| **Terminal / exec** | Interactive WebSocket shell (`/bin/sh`, `bash`, `ash`) with auto-reconnect on shell switch, ANSI stripping, command history, and a mobile **quick-key bar** (`Ctrl+C`, `Tab`, `↑`, `↓`, `ls -la`, `ps`, `df -h`, `clear`) |
+| **Create / recreate** | Form to run a new container with quick image presets; "Duplicate / Recreate" inspects the source container to prefill env vars, volume mounts, ports, and restart policy |
+| **Logs** | Live SSE streaming with ANSI stripping, scrollable level filter pills with counts, inline search, pause/resume buffering, wrap toggle, and copy/share |
+| **Stacks** | Searchable Compose stack cards with start/stop/restart/pull-update, **Stack Detail** listing its containers, and an inline **compose.yaml** viewer & editor |
+| **Images / Volumes / Networks** | Disk & reclaimable space summary, In Use / Unused filters, **Pull Image**, swipe-to-delete, and **Prune Unused** actions (+ System Prune in More) |
+| **Multi-host (Hawser)** | One Dockhand instance can front several Docker hosts via Hawser. Longshore lists them as environments with a sleek status chip in the toolbar and rich host cards in **More ▸ Environments** |
+| **Widgets** | Home-screen widgets (Small + Medium with live CPU/RAM and update badges), **Lock Screen** circular/rectangular widgets, and Control Center widget (iOS 18+) |
+| **Appearance** | First-class Light Mode and Dark Mode with an instant **Light / Dark / System** switcher in **More** and in the Dashboard toolbar, plus adaptive Home/Lock Screen widget palettes |
+| **Demo mode** | Explore the whole app — including multi-host Hawser switching, inspect details, compose YAML, logs, and terminal — with no server required |
 
 ---
 

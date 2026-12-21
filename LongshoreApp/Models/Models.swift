@@ -31,10 +31,27 @@ struct Server: Identifiable, Codable, Hashable {
     /// Selected environment id within Dockhand (multi-host). Empty = default/local.
     var selectedEnvironmentID: String = ""
 
-    var baseURL: URL? { URL(string: urlString) }
+    /// Trims whitespace and trailing slashes, ensuring a valid http/https URL.
+    static func normalizedURLString(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") && s.count > 8 { s.removeLast() }
+        return s
+    }
+
+    var baseURL: URL? {
+        let normalized = Self.normalizedURLString(urlString)
+        guard let url = URL(string: normalized),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host, !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
 
     var displayHost: String {
         guard let host = baseURL?.host else { return urlString }
+        if let port = baseURL?.port { return "\(host):\(port)" }
         return host
     }
 }
@@ -52,15 +69,17 @@ struct DockerEnvironment: Identifiable, Codable, Hashable {
     var type: String?            // local / hawser / remote / tcp ...
     var hostname: String?
     var runningContainers: Int?
+    var totalContainers: Int?
 
     init(id: String, name: String, status: String? = nil, type: String? = nil,
-         hostname: String? = nil, runningContainers: Int? = nil) {
+         hostname: String? = nil, runningContainers: Int? = nil, totalContainers: Int? = nil) {
         self.id = id
         self.name = name
         self.status = status
         self.type = type
         self.hostname = hostname
         self.runningContainers = runningContainers
+        self.totalContainers = totalContainers
     }
 
     var isOnline: Bool {
@@ -103,7 +122,8 @@ struct DockerEnvironment: Identifiable, Codable, Hashable {
         self.status = str(["status", "state", "connectionStatus"])
         self.type = str(["type", "kind", "mode", "connectionType"])
         self.hostname = str(["hostname", "host", "address", "url", "endpoint"])
-        self.runningContainers = int(["runningContainers", "running", "containerCount", "containers"])
+        self.runningContainers = int(["runningContainers", "running", "containersRunning"])
+        self.totalContainers = int(["totalContainers", "containerCount", "containers", "total"])
     }
 }
 
@@ -121,14 +141,27 @@ enum ContainerState: String, Codable {
 
     var color: Color {
         switch self {
-        case .running:                   return Theme.Color.running
-        case .paused, .restarting:       return Theme.Color.paused
-        case .dead, .removing:           return Theme.Color.error
+        case .running:                    return Theme.Color.running
+        case .paused, .restarting:        return Theme.Color.paused
+        case .dead, .removing:            return Theme.Color.error
         case .exited, .created, .unknown: return Theme.Color.stopped
         }
     }
 
     var isRunning: Bool { self == .running }
+
+    var sortPriority: Int {
+        switch self {
+        case .running:    return 0
+        case .restarting: return 1
+        case .paused:     return 2
+        case .created:    return 3
+        case .exited:     return 4
+        case .dead:       return 5
+        case .removing:   return 6
+        case .unknown:    return 7
+        }
+    }
 }
 
 struct DockerContainer: Identifiable, Codable, Hashable {
@@ -150,6 +183,15 @@ struct DockerContainer: Identifiable, Codable, Hashable {
         return first.hasPrefix("/") ? String(first.dropFirst()) : first
     }
 
+    /// Extracts health indicator from Docker status text, e.g. "Up 3 days (healthy)".
+    var healthBadge: String? {
+        guard let status = status?.lowercased() else { return nil }
+        if status.contains("(healthy)") { return "Healthy" }
+        if status.contains("(unhealthy)") { return "Unhealthy" }
+        if status.contains("(health: starting)") { return "Starting" }
+        return nil
+    }
+
     enum CodingKeys: String, CodingKey {
         case id = "Id"
         case names = "Names"
@@ -164,7 +206,6 @@ struct DockerContainer: Identifiable, Codable, Hashable {
 
 // Tolerant decoding: Dockhand may return Docker-native capitalised keys
 // (Id/Names/Image/State…) or its own lower-cased shape (id/name/status…).
-// This decoder accepts either so the container list always populates.
 extension DockerContainer {
     private struct AnyKey: CodingKey {
         var stringValue: String; var intValue: Int? { nil }
@@ -179,9 +220,6 @@ extension DockerContainer {
             for k in keys { if let v = try? c.decode(String.self, forKey: AnyKey(k)) { return v } }
             return nil
         }
-        // Parse names and image first so a missing id can fall back to a STABLE
-        // value (the name/image) instead of a random UUID — a fresh UUID each
-        // reload would churn ForEach identity and tear down every row.
         let parsedNames: [String]
         if let arr = try? c.decode([String].self, forKey: AnyKey("Names")) {
             parsedNames = arr
@@ -224,9 +262,152 @@ struct PortMapping: Codable, Hashable, Identifiable {
         case type = "Type"
     }
 
+    init(privatePort: Int, publicPort: Int? = nil, type: String? = "tcp") {
+        self.privatePort = privatePort
+        self.publicPort = publicPort
+        self.type = type
+    }
+
+    private struct AnyKey: CodingKey {
+        var stringValue: String; var intValue: Int? { nil }
+        init(_ s: String) { stringValue = s }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        self.privatePort = (try? c.decode(Int.self, forKey: AnyKey("PrivatePort")))
+            ?? (try? c.decode(Int.self, forKey: AnyKey("privatePort")))
+            ?? 0
+        self.publicPort = (try? c.decode(Int.self, forKey: AnyKey("PublicPort")))
+            ?? (try? c.decode(Int.self, forKey: AnyKey("publicPort")))
+        self.type = (try? c.decode(String.self, forKey: AnyKey("Type")))
+            ?? (try? c.decode(String.self, forKey: AnyKey("type")))
+    }
+
     var description: String {
         if let pub = publicPort { return "\(pub):\(privatePort)/\(type ?? "tcp")" }
         return "\(privatePort)/\(type ?? "tcp")"
+    }
+}
+
+// MARK: - Container Inspect
+
+/// Structured view over Docker / Dockhand `GET /api/containers/{id}/inspect`.
+/// Parsed flexibly from JSON dictionary so minor key-casing differences across
+/// Dockhand / Docker daemon versions never break the detail screen.
+struct ContainerInspect: Hashable {
+    struct EnvEntry: Identifiable, Hashable {
+        var id: String { key }
+        var key: String
+        var value: String
+
+        var isSensitive: Bool {
+            let u = key.uppercased()
+            return ["PASS", "SECRET", "TOKEN", "KEY", "AUTH", "CREDENTIAL", "PRIVATE"].contains { u.contains($0) }
+        }
+    }
+
+    struct MountEntry: Identifiable, Hashable {
+        var id: String { "\(source)->\(destination)" }
+        var type: String
+        var source: String
+        var destination: String
+        var readOnly: Bool
+    }
+
+    struct NetworkEntry: Identifiable, Hashable {
+        var id: String { name }
+        var name: String
+        var ipAddress: String
+        var gateway: String?
+    }
+
+    var restartPolicy: String?
+    var command: String?
+    var workingDir: String?
+    var hostname: String?
+    var startedAt: String?
+    var healthStatus: String?
+    var env: [EnvEntry]
+    var mounts: [MountEntry]
+    var networks: [NetworkEntry]
+    var labels: [String: String]
+
+    static func parse(from data: Data) -> ContainerInspect? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let config = (root["Config"] ?? root["config"]) as? [String: Any] ?? [:]
+        let hostConfig = (root["HostConfig"] ?? root["hostConfig"]) as? [String: Any] ?? [:]
+        let stateObj = (root["State"] ?? root["state"]) as? [String: Any] ?? [:]
+        let netSettings = (root["NetworkSettings"] ?? root["networkSettings"]) as? [String: Any] ?? [:]
+
+        // Restart policy
+        var restartPolicy: String?
+        if let rp = (hostConfig["RestartPolicy"] ?? hostConfig["restartPolicy"]) as? [String: Any],
+           let name = (rp["Name"] ?? rp["name"]) as? String, !name.isEmpty {
+            restartPolicy = name
+        } else if let rpStr = hostConfig["restartPolicy"] as? String {
+            restartPolicy = rpStr
+        }
+
+        // Command + Entrypoint
+        let entryParts = (config["Entrypoint"] ?? config["entrypoint"]) as? [String] ?? []
+        let cmdParts = (config["Cmd"] ?? config["cmd"]) as? [String] ?? []
+        let combined = (entryParts + cmdParts).joined(separator: " ")
+        let command = combined.isEmpty ? nil : combined
+
+        let workingDir = (config["WorkingDir"] ?? config["workingDir"]) as? String
+        let hostname = (config["Hostname"] ?? config["hostname"]) as? String
+        let startedAt = (stateObj["StartedAt"] ?? stateObj["startedAt"]) as? String
+        let healthObj = (stateObj["Health"] ?? stateObj["health"]) as? [String: Any]
+        let healthStatus = (healthObj?["Status"] ?? healthObj?["status"]) as? String
+
+        // Environment variables
+        let rawEnv = (config["Env"] ?? config["env"]) as? [String] ?? []
+        let envEntries: [EnvEntry] = rawEnv.compactMap { line in
+            guard let eq = line.firstIndex(of: "=") else { return nil }
+            let k = String(line[..<eq])
+            let v = String(line[line.index(after: eq)...])
+            return k.isEmpty ? nil : EnvEntry(key: k, value: v)
+        }
+
+        // Mounts
+        let rawMounts = (root["Mounts"] ?? root["mounts"]) as? [[String: Any]] ?? []
+        let mounts: [MountEntry] = rawMounts.compactMap { m in
+            let dst = (m["Destination"] ?? m["destination"] ?? m["Target"] ?? m["target"]) as? String ?? ""
+            guard !dst.isEmpty else { return nil }
+            let src = (m["Name"] ?? m["Source"] ?? m["source"]) as? String ?? "—"
+            let type = (m["Type"] ?? m["type"]) as? String ?? "bind"
+            let rw = (m["RW"] ?? m["rw"]) as? Bool ?? true
+            return MountEntry(type: type, source: src, destination: dst, readOnly: !rw)
+        }
+
+        // Networks
+        let rawNets = (netSettings["Networks"] ?? netSettings["networks"]) as? [String: Any] ?? [:]
+        let networks: [NetworkEntry] = rawNets.compactMap { name, value in
+            guard let dict = value as? [String: Any] else { return nil }
+            let ip = (dict["IPAddress"] ?? dict["ipAddress"]) as? String ?? "—"
+            let gw = (dict["Gateway"] ?? dict["gateway"]) as? String
+            return NetworkEntry(name: name, ipAddress: ip.isEmpty ? "—" : ip, gateway: gw?.isEmpty == true ? nil : gw)
+        }.sorted { $0.name < $1.name }
+
+        let labels = (config["Labels"] ?? config["labels"]) as? [String: String] ?? [:]
+
+        return ContainerInspect(
+            restartPolicy: restartPolicy,
+            command: command,
+            workingDir: workingDir?.isEmpty == true ? nil : workingDir,
+            hostname: hostname?.isEmpty == true ? nil : hostname,
+            startedAt: startedAt,
+            healthStatus: healthStatus,
+            env: envEntries,
+            mounts: mounts,
+            networks: networks,
+            labels: labels
+        )
     }
 }
 
@@ -253,9 +434,6 @@ enum ContainerAction: String, CaseIterable, Identifiable {
 
 // MARK: - Container create / edit spec
 
-/// User-editable specification for creating (or recreating) a container.
-/// Maps loosely onto the Docker create payload; adjust `asPayload` to match
-/// Dockhand's exact schema if needed.
 struct ContainerSpec: Hashable {
     var name: String = ""
     var image: String = ""
@@ -298,10 +476,6 @@ struct ContainerSpec: Hashable {
         !image.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    /// Build Dockhand's documented create payload (name/image/startAfterCreate/
-    /// portBindings). env, volumes, and restartPolicy follow the same camelCase
-    /// style but aren't spelled out in the public docs — adjust if your instance
-    /// names them differently.
     func asPayload() -> [String: Any] {
         var portBindings: [String: Any] = [:]
         for p in ports where !p.container.isEmpty {
@@ -314,15 +488,16 @@ struct ContainerSpec: Hashable {
         let envList = env.filter { !$0.key.isEmpty }.map { "\($0.key)=\($0.value)" }
 
         var payload: [String: Any] = [
-            "image": image,
+            "image": image.trimmingCharacters(in: .whitespaces),
             "startAfterCreate": true,
             "restartPolicy": restartPolicy.rawValue,
             "portBindings": portBindings,
             "env": envList,
             "volumes": binds
         ]
-        if !name.trimmingCharacters(in: .whitespaces).isEmpty {
-            payload["name"] = name
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        if !trimmedName.isEmpty {
+            payload["name"] = trimmedName
         }
         return payload
     }
@@ -339,7 +514,6 @@ struct ContainerStats: Codable, Hashable {
         memLimitBytes > 0 ? (memUsageBytes / memLimitBytes) : 0
     }
 
-    // Dockhand stats JSON: { "cpuPercent", "memoryUsage", "memoryLimit", "memoryPercent", ... }
     enum CodingKeys: String, CodingKey {
         case cpuPercent
         case memUsageBytes = "memoryUsage"
@@ -366,12 +540,14 @@ struct HostUsage: Hashable {
     var cpuPercent: Double      // summed container CPU %
     var memUsedBytes: Double
     var memTotalBytes: Double
+    /// Per-container live CPU% keyed by container ID, for compact list badges.
+    var perContainerCPU: [String: Double] = [:]
 
-    var memFraction: Double { memTotalBytes > 0 ? memUsedBytes / memTotalBytes : 0 }
+    var memFraction: Double { memTotalBytes > 0 ? min(1, memUsedBytes / memTotalBytes) : 0 }
     /// CPU as a 0...1 fraction of total capacity (cpuCount * 100%).
     func cpuFraction(cpuCount: Int) -> Double {
         let cap = Double(max(cpuCount, 1)) * 100
-        return min(1, cpuPercent / cap)
+        return min(1, max(0, cpuPercent / cap))
     }
 }
 
@@ -406,6 +582,21 @@ struct DockerImage: Identifiable, Codable, Hashable {
     var created: Date?
 
     var displayTag: String { repoTags?.first(where: { $0 != "<none>:<none>" }) ?? "<none>" }
+    var isDangling: Bool { displayTag == "<none>" }
+
+    var repository: String {
+        guard let colon = displayTag.lastIndex(of: ":") else { return displayTag }
+        return String(displayTag[..<colon])
+    }
+
+    var tag: String? {
+        guard !isDangling, let colon = displayTag.lastIndex(of: ":") else { return nil }
+        return String(displayTag[displayTag.index(after: colon)...])
+    }
+
+    var shortID: String {
+        String(id.replacingOccurrences(of: "sha256:", with: "").prefix(12))
+    }
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
@@ -433,12 +624,18 @@ struct DockerNetwork: Identifiable, Codable, Hashable {
     var name: String
     var driver: String?
     var scope: String?
+    var subnet: String?
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
         case name = "Name"
         case driver = "Driver"
         case scope = "Scope"
+        case subnet = "Subnet"
+    }
+
+    var isBuiltIn: Bool {
+        ["bridge", "host", "none"].contains(name)
     }
 }
 
@@ -449,6 +646,7 @@ struct ComposeStack: Identifiable, Codable, Hashable {
     var name: String
     var statusRaw: String?
     var serviceCount: Int?
+    var composeYAML: String?
 
     var state: ContainerState {
         switch (statusRaw ?? "").lowercased() {
@@ -462,7 +660,36 @@ struct ComposeStack: Identifiable, Codable, Hashable {
         case id, name
         case statusRaw = "status"
         case serviceCount = "serviceCount"
+        case composeYAML = "compose"
     }
+}
+
+// MARK: - Prune result
+
+struct PruneSummary: Hashable {
+    var reclaimedBytes: Double
+    var removedCount: Int
+}
+
+// MARK: - ANSI Sanitizer
+
+enum ANSISanitizer {
+    /// Strips CSI / OSC ANSI escape sequences and carriage returns from container
+    /// log and terminal streams so output renders cleanly in monospaced SwiftUI Text.
+    static func strip(_ text: String) -> String {
+        var result = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "")
+        // Strip CSI sequences: ESC [ ... final byte (@ through ~)
+        if let regex = csiRegex {
+            let range = NSRange(result.startIndex..., in: result)
+            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "")
+        }
+        return result
+    }
+
+    private static let csiRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\u{001B}(?:\[[0-9;?]*[ -/]*[@-~]|\][^\u{0007}\u{001B}]*(?:\u{0007}|\u{001B}\\))"#
+    )
 }
 
 // MARK: - Formatting helpers
@@ -470,12 +697,18 @@ struct ComposeStack: Identifiable, Codable, Hashable {
 enum Format {
     static func bytes(_ value: Double) -> String {
         let units = ["B", "KB", "MB", "GB", "TB"]
-        var v = value, i = 0
+        var v = max(0, value), i = 0
         while v >= 1024 && i < units.count - 1 { v /= 1024; i += 1 }
         return String(format: i == 0 ? "%.0f %@" : "%.1f %@", v, units[i])
     }
 
     static func percent(_ fraction: Double) -> String {
-        String(format: "%.0f%%", fraction * 100)
+        String(format: "%.0f%%", max(0, fraction) * 100)
+    }
+
+    static func cpu(_ percent: Double) -> String {
+        if percent < 0.1 && percent > 0 { return "<0.1%" }
+        if percent < 10 { return String(format: "%.1f%%", percent) }
+        return String(format: "%.0f%%", percent)
     }
 }

@@ -1,0 +1,282 @@
+import SwiftUI
+
+@MainActor
+@Observable
+final class StackDetailModel {
+    var stack: ComposeStack
+    var containers: [DockerContainer] = []
+    var composeYAML = ""
+    var isLoading = false
+    var isBusy = false
+    var isSavingYAML = false
+    var errorMessage: String?
+    var statusMessage: String?
+
+    init(stack: ComposeStack) {
+        self.stack = stack
+    }
+
+    func load(client: APIClient) async {
+        isLoading = true
+        errorMessage = nil
+        async let conts = client.containers()
+        async let yaml = client.stackCompose(name: stack.name)
+        let all = (try? await conts) ?? []
+        containers = all.filter { $0.stackName?.caseInsensitiveCompare(stack.name) == .orderedSame }
+        if let loaded = try? await yaml, !loaded.isEmpty {
+            composeYAML = loaded
+        } else if let embedded = stack.composeYAML {
+            composeYAML = embedded
+        }
+        isLoading = false
+    }
+
+    func setRunning(_ running: Bool, client: APIClient) async {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+        do {
+            try await client.setStack(stack.name, running: running)
+            Haptics.notify(.success)
+            stack.statusRaw = running ? "running" : "exited"
+            statusMessage = running ? "Stack started." : "Stack stopped."
+            await load(client: client)
+        } catch {
+            Haptics.notify(.error)
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func restart(client: APIClient) async {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+        do {
+            try await client.restartStack(stack.name)
+            Haptics.notify(.success)
+            statusMessage = "Stack restarted."
+            await load(client: client)
+        } catch {
+            Haptics.notify(.error)
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func update(client: APIClient) async {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+        do {
+            try await client.updateStack(stack.name)
+            Haptics.notify(.success)
+            statusMessage = "Stack images updated."
+            await load(client: client)
+        } catch {
+            Haptics.notify(.error)
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveCompose(client: APIClient) async -> Bool {
+        isSavingYAML = true
+        errorMessage = nil
+        defer { isSavingYAML = false }
+        do {
+            try await client.saveStackCompose(name: stack.name, yaml: composeYAML)
+            Haptics.notify(.success)
+            statusMessage = "Compose file saved."
+            return true
+        } catch {
+            Haptics.notify(.error)
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+}
+
+struct StackDetailView: View {
+    @Environment(AppState.self) private var appState
+    @State private var model: StackDetailModel
+    @State private var isEditingYAML = false
+
+    private var stack: ComposeStack { model.stack }
+
+    init(stack: ComposeStack) {
+        _model = State(initialValue: StackDetailModel(stack: stack))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+                if let error = model.errorMessage {
+                    ErrorBanner(message: error)
+                }
+
+                actionBar
+                servicesSection
+                composeSection
+            }
+            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.top, Theme.Spacing.xs)
+            .padding(.bottom, Theme.Spacing.xl)
+        }
+        .background(ScreenBackground())
+        .navigationTitle(stack.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                StatusPill(text: stack.state.label, color: stack.state.color)
+            }
+        }
+        .toast($model.statusMessage)
+        .task {
+            guard let client = appState.client else { return }
+            await model.load(client: client)
+        }
+    }
+
+    private var actionBar: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Stack Actions")
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3),
+                spacing: 8
+            ) {
+                if stack.state.isRunning {
+                    IconActionButton(label: "Stop", systemImage: "stop.fill", tint: Theme.Color.error, isDisabled: model.isBusy) {
+                        Task { await setRunning(false) }
+                    }
+                } else {
+                    IconActionButton(label: "Start", systemImage: "play.fill", tint: Theme.Color.running, isDisabled: model.isBusy) {
+                        Task { await setRunning(true) }
+                    }
+                }
+                IconActionButton(label: "Restart", systemImage: "arrow.clockwise", isDisabled: model.isBusy) {
+                    Task { await restart() }
+                }
+                IconActionButton(label: "Pull & Up", systemImage: "arrow.up.circle.fill", isDisabled: model.isBusy) {
+                    Task { await update() }
+                }
+            }
+        }
+    }
+
+    private var servicesSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Containers (\(model.containers.count))")
+            if model.containers.isEmpty && !model.isLoading {
+                Card {
+                    Text("No containers reported for this stack.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Card(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(model.containers.enumerated()), id: \.element.id) { idx, container in
+                            NavigationLink {
+                                ContainerDetailView(container: container)
+                            } label: {
+                                CompactContainerRow(container: container)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 12)
+                            }
+                            .buttonStyle(.plain)
+
+                            if idx < model.containers.count - 1 {
+                                HairlineDivider(inset: 14)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var composeSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "compose.yaml") {
+                if isEditingYAML {
+                    HStack(spacing: 12) {
+                        Button("Cancel") { isEditingYAML = false }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Button {
+                            Task { await saveCompose() }
+                        } label: {
+                            if model.isSavingYAML {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Text("Save")
+                                    .font(.caption.weight(.bold))
+                            }
+                        }
+                        .foregroundStyle(Theme.Color.accent)
+                        .disabled(model.isSavingYAML)
+                    }
+                } else if !model.composeYAML.isEmpty {
+                    Button("Edit") {
+                        Haptics.selection()
+                        isEditingYAML = true
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.Color.accent)
+                }
+            }
+
+            if isEditingYAML {
+                TextEditor(text: $model.composeYAML)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color(white: 0.9))
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 260)
+                    .padding(12)
+                    .background(Theme.Color.console)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                            .stroke(Theme.Color.accentBorder, lineWidth: 1)
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(model.composeYAML.isEmpty ? "Compose file unavailable." : model.composeYAML)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(model.composeYAML.isEmpty ? Theme.Color.stopped : Color(white: 0.86))
+                        .textSelection(.enabled)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Theme.Color.console)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .stroke(Theme.Color.border, lineWidth: 1)
+                )
+            }
+        }
+    }
+
+    private func setRunning(_ running: Bool) async {
+        guard let client = appState.client else { return }
+        await model.setRunning(running, client: client)
+    }
+
+    private func restart() async {
+        guard let client = appState.client else { return }
+        await model.restart(client: client)
+    }
+
+    private func update() async {
+        guard let client = appState.client else { return }
+        await model.update(client: client)
+    }
+
+    private func saveCompose() async {
+        guard let client = appState.client else { return }
+        if await model.saveCompose(client: client) {
+            isEditingYAML = false
+        }
+    }
+}

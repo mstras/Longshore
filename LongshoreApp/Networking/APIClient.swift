@@ -24,21 +24,9 @@ enum APIError: LocalizedError {
 
 // MARK: - Endpoints
 //
-// Aligned to the Dockhand REST API (verified against Dockhand v1.0.58, Nov 2026).
-// Dockhand now ships an OpenAPI spec you can enable on your instance with
-// FEAT_API_DOCS=true and browse at `<host>/api/docs` — the authoritative source
-// if any path drifts. Key conventions:
-//   • Served from the same host on the `/api` path.
-//   • The Docker host (environment) is selected with a `?env=<id>` QUERY param.
-//     With Hawser, one Dockhand instance manages several hosts; env=1 is the
-//     local daemon and additional Hawser hosts get their own ids.
-//   • Auth is session-cookie based: POST /api/auth/login sets a `session`
-//     cookie that URLSession then sends automatically on every request.
-//     (OIDC/passkey sign-in on the server side still yields the same cookie.)
-//
-// A few action sub-paths (logs, terminal, system info) aren't individually
-// spelled out in the public docs; they follow the same `?env=N` pattern and are
-// best-effort. This struct is the single place to adjust any path.
+// Aligned to the Dockhand REST API (verified against Dockhand v1.0.58+).
+// Enable FEAT_API_DOCS=true on your instance and browse `<host>/api/docs` for
+// the authoritative OpenAPI spec. This struct is the single place to adjust paths.
 
 struct Endpoint {
     let path: String
@@ -47,19 +35,14 @@ struct Endpoint {
 
     private static func env(_ e: String) -> [URLQueryItem] { [URLQueryItem(name: "env", value: e)] }
 
-    /// Characters allowed, unencoded, inside a single path segment. Starts from
-    /// the path-allowed set and removes the separators/sub-delimiters that would
-    /// otherwise let a value change the path structure.
     private static let pathSegmentAllowed: CharacterSet = {
         var set = CharacterSet.urlPathAllowed
         set.remove(charactersIn: "/?#[]@")
         return set
     }()
 
-    /// Percent-encodes one dynamic path segment (a container id, stack name, or
-    /// environment id) so a value containing a reserved character can't alter the
-    /// request path. The result is already percent-encoded, so callers assign it
-    /// via `percentEncodedPath` (never `.path`, which would re-encode the `%`).
+    /// Percent-encodes one dynamic path segment so reserved characters cannot
+    /// alter the request path. Assigned via `percentEncodedPath`.
     static func seg(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed) ?? s
     }
@@ -67,16 +50,15 @@ struct Endpoint {
     static func session()  -> Endpoint { .init(path: "/api/auth/session", method: "GET") }
     static func login()    -> Endpoint { .init(path: "/api/auth/login", method: "POST") }
     static func logout()   -> Endpoint { .init(path: "/api/auth/logout", method: "POST") }
-    /// Lists the Docker hosts (environments) this Dockhand instance manages,
-    /// including Hawser-connected remotes. Not env-scoped — it returns the set.
     static func environments() -> Endpoint { .init(path: "/api/environments", method: "GET") }
 
     static func systemInfo(_ e: String) -> Endpoint { .init(path: "/api/system/info", method: "GET", query: env(e)) }
+    static func systemPrune(_ e: String) -> Endpoint { .init(path: "/api/system/prune", method: "POST", query: env(e)) }
+
     static func containers(_ e: String) -> Endpoint { .init(path: "/api/containers", method: "GET", query: env(e) + [.init(name: "all", value: "true")]) }
     static func containerStats(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/stats", method: "GET", query: env(e)) }
     static func containerInspect(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/inspect", method: "GET", query: env(e)) }
     static func containerAction(_ e: String, _ id: String, _ action: ContainerAction) -> Endpoint {
-        // Lifecycle actions are PATCH /api/containers/{id}/{action}; remove is DELETE /api/containers/{id}.
         if action == .remove {
             return .init(path: "/api/containers/\(seg(id))", method: "DELETE", query: env(e))
         }
@@ -84,31 +66,51 @@ struct Endpoint {
     }
     static func createContainer(_ e: String) -> Endpoint { .init(path: "/api/containers", method: "POST", query: env(e)) }
 
-    static func images(_ e: String)   -> Endpoint { .init(path: "/api/images", method: "GET", query: env(e)) }
-    static func volumes(_ e: String)  -> Endpoint { .init(path: "/api/volumes", method: "GET", query: env(e)) }
+    static func images(_ e: String) -> Endpoint { .init(path: "/api/images", method: "GET", query: env(e)) }
+    static func pullImage(_ e: String) -> Endpoint { .init(path: "/api/images/pull", method: "POST", query: env(e)) }
+    static func removeImage(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/images/\(seg(id))", method: "DELETE", query: env(e)) }
+    static func pruneImages(_ e: String) -> Endpoint { .init(path: "/api/images/prune", method: "POST", query: env(e)) }
+
+    static func volumes(_ e: String) -> Endpoint { .init(path: "/api/volumes", method: "GET", query: env(e)) }
+    static func removeVolume(_ e: String, _ name: String) -> Endpoint { .init(path: "/api/volumes/\(seg(name))", method: "DELETE", query: env(e)) }
+    static func pruneVolumes(_ e: String) -> Endpoint { .init(path: "/api/volumes/prune", method: "POST", query: env(e)) }
+
     static func networks(_ e: String) -> Endpoint { .init(path: "/api/networks", method: "GET", query: env(e)) }
+    static func removeNetwork(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/networks/\(seg(id))", method: "DELETE", query: env(e)) }
 
     static func stacks(_ e: String) -> Endpoint { .init(path: "/api/stacks", method: "GET", query: env(e)) }
-    /// Stacks are addressed by NAME, e.g. POST /api/stacks/wordpress/start.
-    static func stackAction(_ e: String, _ name: String, start: Bool) -> Endpoint {
-        .init(path: "/api/stacks/\(seg(name))/\(start ? "start" : "stop")", method: "POST", query: env(e))
+    static func stackCompose(_ e: String, _ name: String) -> Endpoint { .init(path: "/api/stacks/\(seg(name))/compose", method: "GET", query: env(e)) }
+    static func updateStackCompose(_ e: String, _ name: String) -> Endpoint { .init(path: "/api/stacks/\(seg(name))/compose", method: "PUT", query: env(e)) }
+    static func stackAction(_ e: String, _ name: String, action: String) -> Endpoint {
+        .init(path: "/api/stacks/\(seg(name))/\(seg(action))", method: "POST", query: env(e))
     }
 
-    /// Per-environment live metrics (documented at /api/dashboard/metrics/{envId}).
     static func dashboardMetrics(_ e: String) -> Endpoint { .init(path: "/api/dashboard/metrics/\(seg(e))", method: "GET") }
 
-    // Image-update endpoints. Since v1.0.37 `GET /api/containers/check-updates`
-    // lists pending updates and POST triggers a fresh registry scan; after the
-    // scan the container list carries the per-container `updateAvailable` flag.
-    // Updating a single container from its details view landed in v1.0.50.
     static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
     static func updateContainer(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/update", method: "POST", query: env(e)) }
     static func updateAll(_ e: String) -> Endpoint { .init(path: "/api/containers/update", method: "POST", query: env(e)) }
 
-    /// SSE/WebSocket path for live container logs (relative to host).
     static func logsWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(seg(id))/logs" }
-    /// WebSocket path for the interactive terminal session.
     static func execWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(seg(id))/terminal" }
+}
+
+// MARK: - Serialized re-auth coordinator
+
+/// Prevents concurrent 401 responses from triggering a login stampede against
+/// `/api/auth/login` (which would hit Dockhand's login rate limiter).
+private actor ReauthGate {
+    private var inflight: Task<Void, Error>?
+
+    func run(_ login: @escaping @Sendable () async throws -> Void) async throws {
+        if let existing = inflight {
+            return try await existing.value
+        }
+        let task = Task { try await login() }
+        inflight = task
+        defer { inflight = nil }
+        try await task.value
+    }
 }
 
 // MARK: - API Client
@@ -116,27 +118,35 @@ struct Endpoint {
 final class APIClient: @unchecked Sendable {
     let server: Server
     private let session: URLSession
-    /// Only used for API-token auth. Credential auth relies on the session cookie.
-    private var token: String?
+    /// Secret for API-token or credential auth. Uses `secretOverride` when
+    /// testing an unsaved server so Keychain is never mutated prematurely.
+    private let secretOverride: String?
+    private let token: String?
+    private let reauthGate = ReauthGate()
 
     /// When true, the client serves bundled sample data and performs no network I/O.
     let isDemo: Bool
 
-    init(server: Server, demo: Bool = false) {
+    init(server: Server, demo: Bool = false, secretOverride: String? = nil) {
         self.server = server
         self.isDemo = demo
-        self.token = server.authMethod == .apiToken ? KeychainStore.secret(for: server.id) : nil
+        self.secretOverride = secretOverride
+        let resolvedSecret = secretOverride ?? KeychainStore.secret(for: server.id)
+        self.token = server.authMethod == .apiToken ? resolvedSecret : nil
 
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.waitsForConnectivity = true
-        // Dockhand authenticates with a `session` cookie set by /api/auth/login;
-        // make sure URLSession keeps and resends it automatically.
         config.httpShouldSetCookies = true
         config.httpCookieAcceptPolicy = .always
         config.httpCookieStorage = .shared
 
         self.session = NetworkSession.make(config, server: server)
+    }
+
+    deinit {
+        // Release the strong reference URLSession holds to PinningTLSDelegate.
+        session.finishTasksAndInvalidate()
     }
 
     /// Dockhand environment id. Defaults to "1" (the local Docker daemon).
@@ -151,8 +161,6 @@ final class APIClient: @unchecked Sendable {
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
             throw APIError.invalidURL
         }
-        // endpoint.path already percent-encodes its dynamic segments, so assign
-        // via percentEncodedPath (plain .path would re-encode the `%`).
         let basePath = comps.percentEncodedPath
         let trimmed = basePath.hasSuffix("/") ? String(basePath.dropLast()) : basePath
         comps.percentEncodedPath = trimmed + endpoint.path
@@ -163,8 +171,6 @@ final class APIClient: @unchecked Sendable {
         req.httpMethod = endpoint.method
         req.httpShouldHandleCookies = true
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        // API-token auth: send the dh_ token as a Bearer credential. (Credential
-        // auth needs no header — the session cookie is attached automatically.)
         if let token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -176,7 +182,7 @@ final class APIClient: @unchecked Sendable {
     }
 
     @discardableResult
-    private func send(_ endpoint: Endpoint, body: Data? = nil) async throws -> Data {
+    private func send(_ endpoint: Endpoint, body: Data? = nil, allowReauth: Bool = true) async throws -> Data {
         let request = try makeRequest(endpoint, body: body)
         do {
             let (data, response) = try await session.data(for: request)
@@ -184,11 +190,23 @@ final class APIClient: @unchecked Sendable {
                 throw APIError.transport("No HTTP response.")
             }
             switch http.statusCode {
-            case 200..<300: return data
-            case 401, 403:  throw APIError.notAuthenticated
-            case 429:       throw APIError.rateLimited
+            case 200..<300:
+                return data
+            case 401:
+                // For cookie-based credential sessions, automatically establish
+                // or renew the session cookie once and retry the original call.
+                if allowReauth && server.authMethod == .credentials && endpoint.path != "/api/auth/login" {
+                    try await reauthGate.run { [self] in
+                        try await self.loginWithCredentials()
+                    }
+                    return try await send(endpoint, body: body, allowReauth: false)
+                }
+                throw APIError.notAuthenticated
+            case 403:
+                throw APIError.notAuthenticated
+            case 429:
+                throw APIError.rateLimited
             default:
-                // Dockhand returns { "error": "..." } bodies.
                 let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
                     ?? String(data: data, encoding: .utf8)?.prefix(200).description
                 throw APIError.http(http.statusCode, msg)
@@ -213,31 +231,32 @@ final class APIClient: @unchecked Sendable {
 
     // MARK: Auth
 
+    private func loginWithCredentials() async throws {
+        let password = secretOverride ?? KeychainStore.secret(for: server.id) ?? ""
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "username": server.username, "password": password
+        ])
+        _ = try await send(.login(), body: payload, allowReauth: false)
+    }
+
     /// Validates the connection. Credential auth exchanges username/password for
     /// a session cookie; token auth verifies the token against a session probe.
     func authenticate() async throws {
         if isDemo { return }
         switch server.authMethod {
         case .apiToken:
-            // A lightweight authenticated call confirms the token is accepted.
-            _ = try await send(.session())
+            _ = try await send(.session(), allowReauth: false)
         case .credentials:
-            let password = KeychainStore.secret(for: server.id) ?? ""
-            let payload = try JSONSerialization.data(withJSONObject: [
-                "username": server.username, "password": password
-            ])
-            // Success sets the `session` cookie, captured automatically by URLSession.
-            _ = try await send(.login(), body: payload)
+            try await loginWithCredentials()
         }
     }
 
-    /// Best-effort server-side logout (invalidates the session cookie remotely).
     func logout() async throws {
         if isDemo { return }
-        try await send(.logout())
+        try await send(.logout(), allowReauth: false)
     }
 
-    // MARK: Resources
+    // MARK: Environments & System
 
     func environments() async throws -> [DockerEnvironment] {
         if isDemo { return SampleData.environments }
@@ -245,23 +264,36 @@ final class APIClient: @unchecked Sendable {
     }
 
     func systemInfo() async throws -> SystemInfo {
-        if isDemo { return SampleData.systemInfo }
-        // The system-info endpoint isn't in the public API docs; if this path is
-        // wrong on your instance it shouldn't break the dashboard, so fall back
-        // to an empty summary (the dashboard's counts come from containers()).
+        if isDemo { return SampleData.systemInfo(for: environmentID) }
         do { return try decode(SystemInfo.self, from: await send(.systemInfo(environmentID))) }
-        catch { return SystemInfo(containersRunning: 0, containersStopped: 0, imagesCount: 0,
-                                  cpuCount: 0, memTotalBytes: 0, dockerVersion: nil, osName: nil) }
+        catch {
+            return SystemInfo(containersRunning: 0, containersStopped: 0, imagesCount: 0,
+                              cpuCount: 0, memTotalBytes: 0, dockerVersion: nil, osName: nil)
+        }
     }
 
+    func systemPrune() async throws -> PruneSummary {
+        if isDemo { return PruneSummary(reclaimedBytes: 318_000_000, removedCount: 4) }
+        let data = try await send(.systemPrune(environmentID))
+        return Self.parsePruneSummary(from: data)
+    }
+
+    // MARK: Containers
+
     func containers() async throws -> [DockerContainer] {
-        if isDemo { return SampleData.containers }
+        if isDemo { return SampleData.containers(for: environmentID) }
         return try decode([DockerContainer].self, from: await send(.containers(environmentID)))
     }
 
     func stats(for id: String) async throws -> ContainerStats {
-        if isDemo { return SampleData.randomStats() }
+        if isDemo { return SampleData.randomStats(for: id) }
         return try decode(ContainerStats.self, from: await send(.containerStats(environmentID, id)))
+    }
+
+    func inspectContainer(id: String) async throws -> ContainerInspect? {
+        if isDemo { return SampleData.inspect(for: id) }
+        let data = try await send(.containerInspect(environmentID, id))
+        return ContainerInspect.parse(from: data)
     }
 
     func perform(_ action: ContainerAction, on id: String) async throws {
@@ -269,14 +301,60 @@ final class APIClient: @unchecked Sendable {
         try await send(.containerAction(environmentID, id, action))
     }
 
+    @discardableResult
+    func createContainer(_ spec: ContainerSpec) async throws -> String? {
+        if isDemo { return "demo-\(UUID().uuidString.prefix(12))" }
+        let body = try JSONSerialization.data(withJSONObject: spec.asPayload())
+        let data = try await send(.createContainer(environmentID), body: body)
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return (obj["id"] ?? obj["Id"]) as? String
+        }
+        return nil
+    }
+
+    // MARK: Images
+
     func images() async throws -> [DockerImage] {
         if isDemo { return SampleData.images }
         return try decode([DockerImage].self, from: await send(.images(environmentID)))
     }
 
+    func pullImage(_ reference: String) async throws {
+        if isDemo {
+            try? await Task.sleep(for: .milliseconds(600))
+            return
+        }
+        let payload = try JSONSerialization.data(withJSONObject: ["image": reference.trimmingCharacters(in: .whitespaces)])
+        try await send(.pullImage(environmentID), body: payload)
+    }
+
+    func removeImage(id: String) async throws {
+        if isDemo { return }
+        try await send(.removeImage(environmentID, id))
+    }
+
+    func pruneImages() async throws -> PruneSummary {
+        if isDemo { return PruneSummary(reclaimedBytes: 96_000_000, removedCount: 1) }
+        let data = try await send(.pruneImages(environmentID))
+        return Self.parsePruneSummary(from: data)
+    }
+
+    // MARK: Volumes & Networks
+
     func volumes() async throws -> [DockerVolume] {
         if isDemo { return SampleData.volumes }
         return try decode([DockerVolume].self, from: await send(.volumes(environmentID)))
+    }
+
+    func removeVolume(name: String) async throws {
+        if isDemo { return }
+        try await send(.removeVolume(environmentID, name))
+    }
+
+    func pruneVolumes() async throws -> PruneSummary {
+        if isDemo { return PruneSummary(reclaimedBytes: 42_000_000, removedCount: 1) }
+        let data = try await send(.pruneVolumes(environmentID))
+        return Self.parsePruneSummary(from: data)
     }
 
     func networks() async throws -> [DockerNetwork] {
@@ -284,42 +362,89 @@ final class APIClient: @unchecked Sendable {
         return try decode([DockerNetwork].self, from: await send(.networks(environmentID)))
     }
 
+    func removeNetwork(id: String) async throws {
+        if isDemo { return }
+        try await send(.removeNetwork(environmentID, id))
+    }
+
+    // MARK: Stacks
+
     func stacks() async throws -> [ComposeStack] {
-        if isDemo { return SampleData.stacks }
+        if isDemo { return SampleData.stacks(for: environmentID) }
         return try decode([ComposeStack].self, from: await send(.stacks(environmentID)))
     }
 
-    func setStack(_ id: String, running: Bool) async throws {
+    func setStack(_ name: String, running: Bool) async throws {
         if isDemo { return }
-        try await send(.stackAction(environmentID, id, start: running))
+        try await send(.stackAction(environmentID, name, action: running ? "start" : "stop"))
     }
 
-    // MARK: Live host usage
+    func restartStack(_ name: String) async throws {
+        if isDemo { return }
+        try await send(.stackAction(environmentID, name, action: "restart"))
+    }
 
-    /// Aggregates CPU% and memory from the documented per-container stats.
-    /// `running` are the ids of running containers to sample.
+    func updateStack(_ name: String) async throws {
+        if isDemo { return }
+        try await send(.stackAction(environmentID, name, action: "update"))
+    }
+
+    func stackCompose(name: String) async throws -> String {
+        if isDemo { return SampleData.composeYAML(for: name) }
+        let data = try await send(.stackCompose(environmentID, name))
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let yaml = (obj["compose"] ?? obj["content"] ?? obj["yaml"]) as? String {
+            return yaml
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    func saveStackCompose(name: String, yaml: String) async throws {
+        if isDemo { return }
+        let payload = try JSONSerialization.data(withJSONObject: ["compose": yaml, "content": yaml])
+        try await send(.updateStackCompose(environmentID, name), body: payload)
+    }
+
+    // MARK: Live host usage (bounded concurrency)
+
+    /// Aggregates CPU% and memory from per-container stats with bounded
+    /// concurrency (at most 6 in-flight requests) so large hosts don't stall.
     func hostUsage(running: [String]) async throws -> HostUsage {
         if isDemo {
-            return HostUsage(cpuPercent: 73, memUsedBytes: 6.2 * 1_073_741_824, memTotalBytes: 16 * 1_073_741_824)
+            return SampleData.hostUsage(for: environmentID)
         }
         var cpu = 0.0, memUsed = 0.0, memTotal = 0.0
-        try await withThrowingTaskGroup(of: ContainerStats?.self) { group in
-            for id in running {
-                group.addTask { try? await self.stats(for: id) }
+        var perCPU: [String: Double] = [:]
+        let maxConcurrent = 6
+
+        await withTaskGroup(of: (String, ContainerStats?).self) { group in
+            var index = 0
+            let initial = min(maxConcurrent, running.count)
+            while index < initial {
+                let id = running[index]
+                index += 1
+                group.addTask { (id, try? await self.stats(for: id)) }
             }
-            for try await s in group {
-                guard let s else { continue }
-                cpu += s.cpuPercent
-                memUsed += s.memUsageBytes
-                memTotal = max(memTotal, s.memLimitBytes)   // Docker reports host RAM when unconstrained
+
+            for await (id, stats) in group {
+                if let stats {
+                    cpu += stats.cpuPercent
+                    memUsed += stats.memUsageBytes
+                    memTotal = max(memTotal, stats.memLimitBytes)
+                    perCPU[id] = stats.cpuPercent
+                }
+                if index < running.count {
+                    let nextID = running[index]
+                    index += 1
+                    group.addTask { (nextID, try? await self.stats(for: nextID)) }
+                }
             }
         }
-        return HostUsage(cpuPercent: cpu, memUsedBytes: memUsed, memTotalBytes: memTotal)
+        return HostUsage(cpuPercent: cpu, memUsedBytes: memUsed, memTotalBytes: memTotal, perContainerCPU: perCPU)
     }
 
     // MARK: Updates
 
-    /// Asks Dockhand to re-check registries for newer images.
     func checkForUpdates() async throws {
         if isDemo { return }
         try await send(.checkUpdates(environmentID))
@@ -333,19 +458,6 @@ final class APIClient: @unchecked Sendable {
     func updateAllContainers() async throws {
         if isDemo { return }
         try await send(.updateAll(environmentID))
-    }
-
-    // MARK: Create
-
-    @discardableResult
-    func createContainer(_ spec: ContainerSpec) async throws -> String? {
-        if isDemo { return "demo-\(UUID().uuidString.prefix(12))" }
-        let body = try JSONSerialization.data(withJSONObject: spec.asPayload())
-        let data = try await send(.createContainer(environmentID), body: body)
-        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (obj["id"] ?? obj["Id"]) as? String
-        }
-        return nil
     }
 
     // MARK: Logs / Terminal
@@ -365,14 +477,25 @@ final class APIClient: @unchecked Sendable {
                    token: token,
                    demo: isDemo)
     }
+
+    // MARK: Helpers
+
+    private static func parsePruneSummary(from data: Data) -> PruneSummary {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return PruneSummary(reclaimedBytes: 0, removedCount: 0)
+        }
+        let bytes = (obj["SpaceReclaimed"] ?? obj["spaceReclaimed"] ?? obj["reclaimed"]) as? Double
+            ?? Double((obj["SpaceReclaimed"] ?? obj["spaceReclaimed"] ?? 0) as? Int ?? 0)
+        let deleted = (obj["ImagesDeleted"] ?? obj["VolumesDeleted"] ?? obj["deleted"]) as? [Any]
+        let count = deleted?.count ?? (obj["count"] as? Int ?? 0)
+        return PruneSummary(reclaimedBytes: bytes, removedCount: count)
+    }
 }
 
 // MARK: - TLS handling (certificate pinning, with opt-in blanket bypass)
 
-/// Builds URLSessions with the right TLS posture for a server.
 enum NetworkSession {
     static func make(_ config: URLSessionConfiguration, server: Server) -> URLSession {
-        // Default system validation needs no delegate.
         if server.pinnedCertificatePEM.isEmpty && !server.allowInsecureTLS {
             return URLSession(configuration: config)
         }
@@ -382,10 +505,6 @@ enum NetworkSession {
     }
 }
 
-/// Validates the server's TLS chain against a user-pinned certificate when one is
-/// provided (the secure path for self-signed servers). Falls back to a blanket
-/// "accept any cert" only when `allowInsecure` is explicitly enabled. With neither,
-/// it performs normal system validation.
 final class PinningTLSDelegate: NSObject, URLSessionDelegate {
     private let pinned: [SecCertificate]
     private let allowInsecure: Bool
@@ -405,8 +524,6 @@ final class PinningTLSDelegate: NSObject, URLSessionDelegate {
         }
 
         if !pinned.isEmpty {
-            // Trust ONLY the pinned cert(s) as anchors — rejects any other chain,
-            // including a MITM substitute. This is real pinning, not blind accept.
             SecTrustSetAnchorCertificates(trust, pinned as CFArray)
             SecTrustSetAnchorCertificatesOnly(trust, true)
             if SecTrustEvaluateWithError(trust, nil) {
@@ -424,7 +541,6 @@ final class PinningTLSDelegate: NSObject, URLSessionDelegate {
         completionHandler(.performDefaultHandling, nil)
     }
 
-    /// Parses one or more PEM certificate blocks into SecCertificates.
     private static func certificates(fromPEM pem: String) -> [SecCertificate] {
         guard !pem.isEmpty else { return [] }
         var certs: [SecCertificate] = []

@@ -1,20 +1,38 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 @Observable
 final class ContainerDetailModel {
+    var container: DockerContainer
     var stats: ContainerStats?
+    var inspect: ContainerInspect?
+    var cpuHistory: [Double] = []
+    var memHistory: [Double] = []
     var statusMessage: String?
+    var errorMessage: String?
     var isBusy = false
+    var isLoadingInspect = false
 
     private var pollTask: Task<Void, Never>?
 
-    func startPolling(_ client: APIClient, id: String) {
+    init(container: DockerContainer) {
+        self.container = container
+    }
+
+    func startPolling(_ client: APIClient, intervalSeconds: Double) {
         stopPolling()
+        let id = container.id
         pollTask = Task {
             while !Task.isCancelled {
-                if let s = try? await client.stats(for: id) { self.stats = s }
-                try? await Task.sleep(for: .seconds(2))
+                if let s = try? await client.stats(for: id) {
+                    self.stats = s
+                    self.cpuHistory.append(min(1, s.cpuPercent / 100))
+                    self.memHistory.append(s.memPercent)
+                    if self.cpuHistory.count > 24 { self.cpuHistory.removeFirst() }
+                    if self.memHistory.count > 24 { self.memHistory.removeFirst() }
+                }
+                try? await Task.sleep(for: .seconds(max(1, intervalSeconds)))
             }
         }
     }
@@ -24,196 +42,550 @@ final class ContainerDetailModel {
         pollTask = nil
     }
 
-    func perform(_ action: ContainerAction, id: String, client: APIClient) async {
+    func loadInspect(_ client: APIClient) async {
+        isLoadingInspect = true
+        defer { isLoadingInspect = false }
+        inspect = try? await client.inspectContainer(id: container.id)
+    }
+
+    func perform(_ action: ContainerAction, client: APIClient) async -> Bool {
         isBusy = true
+        errorMessage = nil
         defer { isBusy = false }
         do {
-            try await client.perform(action, on: id)
+            try await client.perform(action, on: container.id)
+            Haptics.notify(.success)
             statusMessage = "\(action.label) succeeded."
+            if action != .remove {
+                await refreshContainer(client: client, fallbackAction: action)
+            }
+            return true
         } catch {
-            statusMessage = error.localizedDescription
+            Haptics.notify(.error)
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 
-    func update(id: String, client: APIClient) async {
+    func update(client: APIClient) async {
         isBusy = true
+        errorMessage = nil
         defer { isBusy = false }
         do {
-            try await client.updateContainer(id: id)
-            statusMessage = "Update started."
+            try await client.updateContainer(id: container.id)
+            Haptics.notify(.success)
+            container.updateAvailable = false
+            statusMessage = "Container updated."
+            await refreshContainer(client: client, fallbackAction: nil)
         } catch {
-            statusMessage = error.localizedDescription
+            Haptics.notify(.error)
+            errorMessage = error.localizedDescription
         }
+    }
+
+    private func refreshContainer(client: APIClient, fallbackAction: ContainerAction?) async {
+        if client.isDemo, let action = fallbackAction {
+            switch action {
+            case .start, .unpause, .restart:
+                container.stateRaw = "running"
+                container.status = "Up just now"
+            case .stop, .kill:
+                container.stateRaw = "exited"
+                container.status = "Exited (0) just now"
+            case .pause:
+                container.stateRaw = "paused"
+                container.status = "Paused"
+            case .remove:
+                break
+            }
+            return
+        }
+        if let updated = try? await client.containers().first(where: { $0.id == container.id }) {
+            container = updated
+        }
+        inspect = try? await client.inspectContainer(id: container.id)
     }
 }
 
 struct ContainerDetailView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
-    let container: DockerContainer
+    @AppStorage("longshore.pollInterval") private var pollInterval: Double = 2.0
 
-    @State private var model = ContainerDetailModel()
+    @State private var model: ContainerDetailModel
     @State private var confirmingAction: ContainerAction?
     @State private var showingRecreate = false
+    @State private var showSecrets = false
+    @State private var showEnvSection = false
+    @State private var navigateToLogs = false
+    @State private var navigateToTerminal = false
+
+    private var container: DockerContainer { model.container }
+
+    init(container: DockerContainer) {
+        _model = State(initialValue: ContainerDetailModel(container: container))
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
-                header
-                if let stats = model.stats { statsCard(stats) }
+                headerSection
+
+                if let error = model.errorMessage {
+                    ErrorBanner(message: error)
+                }
+
                 if container.updateAvailable {
-                    Button {
-                        Task { await runUpdate() }
-                    } label: {
-                        Label("Update available — pull & recreate", systemImage: "arrow.down.circle.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(model.isBusy)
+                    updateCTA
                 }
-                actionsCard
-                detailsCard
-                NavigationLink {
-                    ContainerLogsView(container: container)
-                } label: {
-                    Label("View Logs", systemImage: "doc.plaintext")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
 
-                NavigationLink {
-                    ContainerTerminalView(container: container)
-                } label: {
-                    Label("Terminal", systemImage: "terminal")
-                        .frame(maxWidth: .infinity)
+                if container.state.isRunning, let stats = model.stats {
+                    statsCard(stats)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(!container.state.isRunning)
 
-                Button {
-                    showingRecreate = true
-                } label: {
-                    Label("Duplicate / Recreate", systemImage: "plus.square.on.square")
-                        .frame(maxWidth: .infinity)
+                quickActionsBar
+
+                if let ports = container.ports, !ports.isEmpty {
+                    portsSection(ports)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+
+                if let inspect = model.inspect {
+                    if !inspect.mounts.isEmpty { mountsSection(inspect.mounts) }
+                    if !inspect.networks.isEmpty { networksSection(inspect.networks) }
+                    if !inspect.env.isEmpty { envSection(inspect.env) }
+                }
+
+                detailsSection
+                secondaryActionsSection
             }
-            .padding(Theme.Spacing.lg)
+            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.top, Theme.Spacing.xs)
+            .padding(.bottom, Theme.Spacing.xl)
         }
-        .background(Theme.Color.background)
+        .background(ScreenBackground())
         .navigationTitle(container.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                StatusPill(text: container.state.label, color: container.state.color)
+            }
+        }
+        .navigationDestination(isPresented: $navigateToLogs) {
+            ContainerLogsView(container: container)
+        }
+        .navigationDestination(isPresented: $navigateToTerminal) {
+            ContainerTerminalView(container: container)
+        }
         .task {
-            if let client = appState.client, container.state.isRunning {
-                model.startPolling(client, id: container.id)
+            guard let client = appState.client else { return }
+            if container.state.isRunning {
+                model.startPolling(client, intervalSeconds: pollInterval)
+            }
+            await model.loadInspect(client)
+        }
+        .onChange(of: container.state) { _, newState in
+            guard let client = appState.client else { return }
+            if newState.isRunning {
+                model.startPolling(client, intervalSeconds: pollInterval)
+            } else {
+                model.stopPolling()
+                model.stats = nil
             }
         }
         .onDisappear { model.stopPolling() }
         .sheet(isPresented: $showingRecreate) {
             CreateContainerView(basedOn: container)
         }
-        .confirmationDialog("Are you sure?", isPresented: confirmBinding, titleVisibility: .visible) {
+        .confirmationDialog(
+            "\(confirmingAction?.label ?? "Action") \(container.displayName)?",
+            isPresented: confirmBinding,
+            titleVisibility: .visible
+        ) {
             if let action = confirmingAction {
                 Button(action.label, role: action.isDestructive ? .destructive : nil) {
                     Task { await run(action) }
                 }
             }
-        }
-        .overlay(alignment: .bottom) {
-            if let msg = model.statusMessage {
-                Text(msg)
-                    .font(.footnote)
-                    .padding(Theme.Spacing.md)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task {
-                        try? await Task.sleep(for: .seconds(2.5))
-                        model.statusMessage = nil
-                    }
+        } message: {
+            if confirmingAction == .remove {
+                Text("This permanently deletes the container. Named volumes are preserved.")
+            } else if confirmingAction == .kill {
+                Text("Sends SIGKILL immediately without graceful shutdown.")
             }
         }
+        .toast($model.statusMessage)
     }
 
-    private var header: some View {
-        Card {
-            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                StatusBadge(state: container.state)
-                Text(container.image)
-                    .font(.subheadline.monospaced())
-                    .foregroundStyle(.secondary)
+    // MARK: Header
+
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(container.image)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            HStack(spacing: Theme.Spacing.sm) {
                 if let status = container.status {
-                    Text(status).font(.caption).foregroundStyle(.tertiary)
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                if let health = container.healthBadge {
+                    Pill(text: health, tint: health == "Healthy" ? Theme.Color.running : Theme.Color.paused)
                 }
             }
         }
     }
+
+    // MARK: Update CTA
+
+    private var updateCTA: some View {
+        Button {
+            Haptics.impact(.medium)
+            Task { await runUpdate() }
+        } label: {
+            HStack(spacing: 8) {
+                if model.isBusy {
+                    ProgressView().tint(Theme.Color.accentInk)
+                } else {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.body.weight(.semibold))
+                }
+                Text("Update container")
+                    .font(.subheadline.weight(.bold))
+            }
+            .foregroundStyle(Theme.Color.accentInk)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(Theme.Color.accent)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        }
+        .buttonStyle(ScalePressButtonStyle())
+        .disabled(model.isBusy)
+    }
+
+    // MARK: Live Stats
 
     private func statsCard(_ stats: ContainerStats) -> some View {
         Card {
-            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                Text("Live Stats").font(.headline)
-                usageRow("CPU", Format.percent(stats.cpuPercent / 100), stats.cpuPercent / 100, .orange)
-                usageRow("Memory",
-                         "\(Format.bytes(stats.memUsageBytes)) / \(Format.bytes(stats.memLimitBytes))",
-                         stats.memPercent, Theme.Color.accent)
+            VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("CPU")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .tracking(1.1)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if model.cpuHistory.count >= 2 {
+                            Sparkline(samples: model.cpuHistory, tint: Theme.Color.accent)
+                                .frame(width: 72, height: 18)
+                        }
+                        Text(Format.cpu(stats.cpuPercent))
+                            .font(.system(.subheadline, design: .rounded).weight(.bold))
+                            .monospacedDigit()
+                    }
+                    UsageBar(fraction: min(1, stats.cpuPercent / 100), tint: Theme.Color.accent)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("MEMORY")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .tracking(1.1)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if model.memHistory.count >= 2 {
+                            Sparkline(samples: model.memHistory, tint: Theme.Color.indigo)
+                                .frame(width: 72, height: 18)
+                        }
+                        Text("\(Format.bytes(stats.memUsageBytes)) / \(Format.bytes(stats.memLimitBytes))")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    UsageBar(fraction: stats.memPercent, tint: Theme.Color.indigo)
+                }
             }
         }
     }
 
-    private func usageRow(_ label: String, _ value: String, _ fraction: Double, _ tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(label).font(.subheadline.weight(.medium))
-                Spacer()
-                Text(value).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            UsageBar(fraction: fraction, tint: tint)
-        }
-    }
+    // MARK: Quick 5-up Action Bar (matches detail.png)
 
-    private var actionsCard: some View {
+    private var quickActionsBar: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             SectionHeader(title: "Actions")
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
-                      spacing: Theme.Spacing.sm) {
-                ForEach(availableActions) { action in
-                    IconActionButton(label: action.label,
-                                     systemImage: action.systemImage,
-                                     tint: action.isDestructive ? Theme.Color.error : Theme.Color.accent) {
-                        if action.isDestructive { confirmingAction = action }
-                        else { Task { await run(action) } }
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
+                spacing: 8
+            ) {
+                if container.state.isRunning {
+                    IconActionButton(label: "Restart", systemImage: "arrow.clockwise", isDisabled: model.isBusy) {
+                        Task { await run(.restart) }
+                    }
+                    IconActionButton(label: "Stop", systemImage: "stop.fill", isDisabled: model.isBusy) {
+                        Task { await run(.stop) }
+                    }
+                    IconActionButton(label: "Pause", systemImage: "pause.fill", isDisabled: model.isBusy) {
+                        Task { await run(.pause) }
+                    }
+                } else if container.state == .paused {
+                    IconActionButton(label: "Resume", systemImage: "play.fill", tint: Theme.Color.running, isDisabled: model.isBusy) {
+                        Task { await run(.unpause) }
+                    }
+                    IconActionButton(label: "Restart", systemImage: "arrow.clockwise", isDisabled: model.isBusy) {
+                        Task { await run(.restart) }
+                    }
+                    IconActionButton(label: "Stop", systemImage: "stop.fill", isDisabled: model.isBusy) {
+                        Task { await run(.stop) }
+                    }
+                } else {
+                    IconActionButton(label: "Start", systemImage: "play.fill", tint: Theme.Color.running, isDisabled: model.isBusy) {
+                        Task { await run(.start) }
+                    }
+                    IconActionButton(label: "Recreate", systemImage: "plus.square.on.square", isDisabled: model.isBusy) {
+                        showingRecreate = true
+                    }
+                    IconActionButton(label: "Remove", systemImage: "trash.fill", tint: Theme.Color.error, isDisabled: model.isBusy) {
+                        confirmingAction = .remove
+                    }
+                }
+
+                IconActionButton(label: "Shell", systemImage: "terminal", isDisabled: !container.state.isRunning) {
+                    navigateToTerminal = true
+                }
+                IconActionButton(label: "Logs", systemImage: "doc.plaintext") {
+                    navigateToLogs = true
+                }
+            }
+        }
+    }
+
+    // MARK: Ports Card (matches detail.png)
+
+    private func portsSection(_ ports: [PortMapping]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Ports")
+            Card(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(ports.enumerated()), id: \.element.id) { idx, port in
+                        Button {
+                            UIPasteboard.general.string = port.description
+                            Haptics.impact(.light)
+                            model.statusMessage = "Copied \(port.description)"
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "powerplug")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                if let pub = port.publicPort {
+                                    Text("\(pub)")
+                                        .font(.subheadline.monospaced().weight(.medium))
+                                    Image(systemName: "arrow.right")
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Text("\(port.privatePort)")
+                                    .font(.subheadline.monospaced().weight(.medium))
+                                Spacer()
+                                Text(port.type ?? "tcp")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 13)
+                        }
+                        .buttonStyle(.plain)
+
+                        if idx < ports.count - 1 {
+                            HairlineDivider(inset: 15)
+                        }
                     }
                 }
             }
-            .disabled(model.isBusy)
         }
     }
 
-    private var detailsCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                Text("Details").font(.headline)
-                InfoRow(label: "ID", value: String(container.id.prefix(12)))
-                if let stack = container.stackName { InfoRow(label: "Stack", value: stack) }
-                if let ports = container.ports, !ports.isEmpty {
-                    InfoRow(label: "Ports", value: ports.map(\.description).joined(separator: ", "))
+    // MARK: Mounts & Networks & Env (from Container Inspect)
+
+    private func mountsSection(_ mounts: [ContainerInspect.MountEntry]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Mounts")
+            Card(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(mounts.enumerated()), id: \.element.id) { idx, mount in
+                        HStack(alignment: .top, spacing: Theme.Spacing.md) {
+                            Image(systemName: mount.type == "volume" ? "externaldrive" : "folder")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.Color.accent)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(mount.destination)
+                                    .font(.caption.monospaced().weight(.semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(mount.source)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            Pill(text: mount.readOnly ? "RO" : "RW",
+                                 tint: mount.readOnly ? Theme.Color.stopped : Theme.Color.running)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+
+                        if idx < mounts.count - 1 { HairlineDivider(inset: 14) }
+                    }
                 }
             }
         }
     }
 
-    private var availableActions: [ContainerAction] {
-        if container.state.isRunning {
-            return [.restart, .stop, .pause, .kill, .remove]
-        } else if container.state == .paused {
-            return [.unpause, .stop, .remove]
-        } else {
-            return [.start, .remove]
+    private func networksSection(_ networks: [ContainerInspect.NetworkEntry]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Networks")
+            Card(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(networks.enumerated()), id: \.element.id) { idx, net in
+                        HStack {
+                            Image(systemName: "network")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.Color.indigo)
+                            Text(net.name)
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text(net.ipAddress)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+
+                        if idx < networks.count - 1 { HairlineDivider(inset: 14) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func envSection(_ env: [ContainerInspect.EnvEntry]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Environment (\(env.count))") {
+                HStack(spacing: 12) {
+                    if showEnvSection {
+                        Button {
+                            showSecrets.toggle()
+                        } label: {
+                            Label(showSecrets ? "Hide Secrets" : "Reveal",
+                                  systemImage: showSecrets ? "eye.slash" : "eye")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(Theme.Color.accent)
+                    }
+                    Button(showEnvSection ? "Collapse" : "Show") {
+                        withAnimation(.easeInOut(duration: 0.2)) { showEnvSection.toggle() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                }
+            }
+
+            if showEnvSection {
+                Card(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(env.enumerated()), id: \.element.id) { idx, entry in
+                            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.sm) {
+                                Text(entry.key)
+                                    .font(.caption.monospaced().weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Spacer(minLength: 8)
+                                Text(entry.isSensitive && !showSecrets ? "••••••••" : entry.value)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.trailing)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+
+                            if idx < env.count - 1 { HairlineDivider(inset: 14) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Details & Secondary Actions
+
+    private var detailsSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Details")
+            Card {
+                VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                    InfoRow(label: "ID", value: String(container.id.prefix(12)), monospaced: true)
+                    if let stack = container.stackName {
+                        HairlineDivider()
+                        InfoRow(label: "Stack", value: stack)
+                    }
+                    if let policy = model.inspect?.restartPolicy {
+                        HairlineDivider()
+                        InfoRow(label: "Restart", value: policy, monospaced: true)
+                    }
+                    if let cmd = model.inspect?.command {
+                        HairlineDivider()
+                        InfoRow(label: "Command", value: cmd, monospaced: true)
+                    }
+                    if let dir = model.inspect?.workingDir {
+                        HairlineDivider()
+                        InfoRow(label: "Workdir", value: dir, monospaced: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private var secondaryActionsSection: some View {
+        VStack(spacing: Theme.Spacing.sm) {
+            if container.state.isRunning || container.state == .paused {
+                Button {
+                    showingRecreate = true
+                } label: {
+                    Label("Duplicate / Recreate", systemImage: "plus.square.on.square")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.bordered)
+
+                HStack(spacing: Theme.Spacing.sm) {
+                    Button(role: .destructive) {
+                        confirmingAction = .kill
+                    } label: {
+                        Label("Kill", systemImage: "bolt.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.Color.error)
+
+                    Button(role: .destructive) {
+                        confirmingAction = .remove
+                    } label: {
+                        Label("Remove", systemImage: "trash.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.Color.error)
+                }
+                .disabled(model.isBusy)
+            }
         }
     }
 
@@ -224,13 +596,13 @@ struct ContainerDetailView: View {
 
     private func run(_ action: ContainerAction) async {
         guard let client = appState.client else { return }
-        await model.perform(action, id: container.id, client: client)
+        let ok = await model.perform(action, client: client)
         confirmingAction = nil
-        if action == .remove { dismiss() }
+        if ok && action == .remove { dismiss() }
     }
 
     private func runUpdate() async {
         guard let client = appState.client else { return }
-        await model.update(id: container.id, client: client)
+        await model.update(client: client)
     }
 }

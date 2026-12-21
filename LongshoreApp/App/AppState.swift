@@ -1,8 +1,16 @@
 import SwiftUI
 import Observation
 
+enum AppTab: Int, Hashable {
+    case overview
+    case containers
+    case stacks
+    case images
+    case more
+}
+
 /// Central, observable app state. Owns the configured servers, the current
-/// selection, and the live `APIClient` for the selected server.
+/// selection, navigation shortcuts, and the live `APIClient`.
 @MainActor
 @Observable
 final class AppState {
@@ -11,11 +19,13 @@ final class AppState {
     private(set) var client: APIClient?
 
     var isDemoMode = false
+    var selectedTab: AppTab = .overview
+    /// Optional preset consumed by `ContainersView` when jumping from Dashboard KPIs.
+    var requestedContainerFilter: String?
 
-    /// Hawser/environment list for the active server (one Dockhand instance can
-    /// front several Docker hosts). Loaded on connect; drives the switcher.
+    /// Hawser/environment list for the active server. Loaded on connect; drives the switcher.
     var environments: [DockerEnvironment] = []
-    private var demoEnvironmentID = ""
+    private var demoEnvironmentID = "1"
 
     var selectedServer: Server? {
         servers.first { $0.id == selectedServerID }
@@ -23,16 +33,20 @@ final class AppState {
 
     var hasActiveConnection: Bool { client != nil }
 
-    /// Currently selected environment id (per-server for real servers; a local
-    /// value in demo mode so the switcher still reflects the choice).
     var selectedEnvironmentID: String {
         isDemoMode ? demoEnvironmentID : (selectedServer?.selectedEnvironmentID ?? "")
     }
 
+    var currentEnvironment: DockerEnvironment? {
+        environments.first { $0.id == selectedEnvironmentID } ?? environments.first
+    }
+
     var currentEnvironmentName: String {
-        environments.first { $0.id == selectedEnvironmentID }?.name
-            ?? environments.first?.name
-            ?? "Default"
+        currentEnvironment?.name ?? "Default"
+    }
+
+    var activeServerTitle: String {
+        isDemoMode ? SampleData.server.name : (selectedServer?.name ?? "Longshore")
     }
 
     init() {
@@ -41,27 +55,36 @@ final class AppState {
         rebuildClient()
     }
 
+    // MARK: Navigation helpers
+
+    func openContainers(filter: String? = nil) {
+        requestedContainerFilter = filter
+        selectedTab = .containers
+    }
+
     // MARK: Server management
 
     func addServer(_ server: Server, secret: String) {
-        servers.append(server)
-        KeychainStore.setSecret(secret, for: server.id)
+        var clean = server
+        clean.urlString = Server.normalizedURLString(server.urlString)
+        servers.append(clean)
+        KeychainStore.setSecret(secret, for: clean.id)
         persist()
-        select(server.id)
+        select(clean.id)
     }
 
     func updateServer(_ server: Server, secret: String?) {
         guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return }
-        servers[idx] = server
-        if let secret { KeychainStore.setSecret(secret, for: server.id) }
+        var clean = server
+        clean.urlString = Server.normalizedURLString(server.urlString)
+        servers[idx] = clean
+        if let secret { KeychainStore.setSecret(secret, for: clean.id) }
         persist()
-        if selectedServerID == server.id { rebuildClient() }
+        if selectedServerID == clean.id { rebuildClient() }
     }
 
     func deleteServer(_ id: UUID) {
         if let server = servers.first(where: { $0.id == id }) {
-            // Best-effort server-side logout (invalidates the remote session), then
-            // remove the local session cookie so no credential lingers on-device.
             Task.detached { try? await APIClient(server: server).logout() }
             CookieCleaner.clear(for: server)
         }
@@ -82,16 +105,16 @@ final class AppState {
 
     // MARK: Environments (Hawser hosts)
 
-    /// Loads the environment list for the active server and ensures a valid
-    /// environment is selected — defaulting to the first when none is set yet,
-    /// or when the saved one no longer exists on the server.
     func loadEnvironments() async {
         guard let client else { return }
         let list = (try? await client.environments()) ?? []
         environments = list
         guard !list.isEmpty else { return }
         if isDemoMode {
-            if demoEnvironmentID.isEmpty { demoEnvironmentID = list.first?.id ?? "" }
+            if demoEnvironmentID.isEmpty || !list.map(\.id).contains(demoEnvironmentID) {
+                demoEnvironmentID = list.first?.id ?? "1"
+                rebuildClient()
+            }
             return
         }
         guard var server = selectedServer else { return }
@@ -102,11 +125,14 @@ final class AppState {
         }
     }
 
-    /// Switches the active Docker host. For real servers this persists the choice
-    /// and rebuilds the client; the tab view keys its identity on the environment,
-    /// so every tab reloads against the newly selected host.
     func selectEnvironment(_ id: String) {
-        if isDemoMode { demoEnvironmentID = id; return }
+        Haptics.selection()
+        if isDemoMode {
+            guard demoEnvironmentID != id else { return }
+            demoEnvironmentID = id
+            rebuildClient()
+            return
+        }
         guard var server = selectedServer, server.selectedEnvironmentID != id else { return }
         server.selectedEnvironmentID = id
         updateServer(server, secret: nil)
@@ -114,16 +140,24 @@ final class AppState {
 
     func enterDemoMode() {
         isDemoMode = true
+        environments = SampleData.environments
+        demoEnvironmentID = SampleData.environments.first?.id ?? "1"
+        rebuildClient()
+    }
+
+    func exitDemoMode() {
+        isDemoMode = false
         environments = []
-        demoEnvironmentID = ""
-        client = APIClient(server: SampleData.server, demo: true)
+        rebuildClient()
     }
 
     // MARK: Internals
 
     private func rebuildClient() {
         if isDemoMode {
-            client = APIClient(server: SampleData.server, demo: true)
+            var demoServer = SampleData.server
+            demoServer.selectedEnvironmentID = demoEnvironmentID
+            client = APIClient(server: demoServer, demo: true)
         } else if let server = selectedServer {
             client = APIClient(server: server)
         } else {
@@ -138,14 +172,15 @@ final class AppState {
 }
 
 /// Removes persisted session cookies for a given server's host from the shared
-/// cookie store, so deleting a server doesn't leave an active session behind.
+/// cookie store, using strict domain-boundary matching.
 enum CookieCleaner {
     static func clear(for server: Server) {
-        guard let host = server.baseURL?.host else { return }
+        guard let host = server.baseURL?.host?.lowercased() else { return }
         let storage = HTTPCookieStorage.shared
         for cookie in storage.cookies ?? [] {
-            let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
-            if host == domain || host.hasSuffix(domain) || domain.hasSuffix(host) {
+            let rawDomain = cookie.domain.lowercased()
+            let domain = rawDomain.hasPrefix(".") ? String(rawDomain.dropFirst()) : rawDomain
+            if host == domain || host.hasSuffix("." + domain) {
                 storage.deleteCookie(cookie)
             }
         }

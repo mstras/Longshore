@@ -5,38 +5,147 @@ import SwiftUI
 struct VolumesView: View {
     @Environment(AppState.self) private var appState
     @State private var volumes: [DockerVolume] = []
+    @State private var searchText = ""
     @State private var error: String?
-    @State private var loaded = false
+    @State private var toastMessage: String?
+    @State private var isLoading = false
+    @State private var confirmPrune = false
+    @State private var volumeToDelete: DockerVolume?
+
+    private var filtered: [DockerVolume] {
+        guard !searchText.isEmpty else { return volumes }
+        return volumes.filter {
+            $0.name.localizedCaseInsensitiveContains(searchText) ||
+            ($0.mountpoint?.localizedCaseInsensitiveContains(searchText) ?? false)
+        }
+    }
 
     var body: some View {
         List {
-            if let error { ErrorBanner(message: error).listRowInsets(EdgeInsets()) }
-            ForEach(volumes) { volume in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(volume.name).font(.body.weight(.medium)).lineLimit(1)
-                    if let mount = volume.mountpoint {
-                        Text(mount).font(.caption.monospaced())
-                            .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if let error {
+                ErrorBanner(message: error) { Task { await reload() } }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            if filtered.isEmpty && !isLoading {
+                EmptyStateView(
+                    title: volumes.isEmpty ? "No Volumes" : "No Matches",
+                    message: volumes.isEmpty ? "No Docker volumes found." : "Try a different search.",
+                    systemImage: "externaldrive"
+                )
+                .frame(minHeight: 240)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(filtered) { volume in
+                    Card(padding: 14) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Image(systemName: "externaldrive.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.Color.accent)
+                                Text(volume.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                Spacer()
+                                if let driver = volume.driver {
+                                    Pill(text: driver, tint: Theme.Color.stopped)
+                                }
+                            }
+                            if let mount = volume.mountpoint {
+                                Text(mount)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .textSelection(.enabled)
+                            }
+                        }
                     }
-                    if let driver = volume.driver {
-                        Text(driver).font(.caption2).foregroundStyle(.tertiary)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            volumeToDelete = volume
+                        } label: { Label("Delete", systemImage: "trash") }
                     }
                 }
-                .padding(.vertical, 2)
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.Color.background)
+        .background(ScreenBackground())
         .navigationTitle("Volumes")
-        .overlay {
-            if volumes.isEmpty && loaded {
-                EmptyStateView(title: "No Volumes", message: "No volumes found.", systemImage: "externaldrive")
+        .searchable(text: $searchText, prompt: "Search volumes")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if !volumes.isEmpty {
+                    Button {
+                        confirmPrune = true
+                    } label: {
+                        Image(systemName: "trash.slash")
+                    }
+                    .accessibilityLabel("Prune unused volumes")
+                }
             }
         }
-        .task {
-            guard let client = appState.client else { return }
-            do { volumes = try await client.volumes() } catch { self.error = error.localizedDescription }
-            loaded = true
+        .confirmationDialog("Prune unused volumes?", isPresented: $confirmPrune, titleVisibility: .visible) {
+            Button("Prune Unused", role: .destructive) { Task { await prune() } }
+        } message: {
+            Text("Permanently removes local volumes not currently attached to any container.")
+        }
+        .confirmationDialog(
+            "Delete volume \(volumeToDelete?.name ?? "")?",
+            isPresented: Binding(get: { volumeToDelete != nil }, set: { if !$0 { volumeToDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let vol = volumeToDelete {
+                Button("Delete Volume", role: .destructive) { Task { await remove(vol) } }
+            }
+        }
+        .toast($toastMessage)
+        .overlay { if isLoading && volumes.isEmpty { ProgressView() } }
+        .refreshable { await reload() }
+        .task { await reload() }
+    }
+
+    private func reload() async {
+        guard let client = appState.client else { return }
+        isLoading = true
+        error = nil
+        do { volumes = try await client.volumes() }
+        catch { self.error = error.localizedDescription }
+        isLoading = false
+    }
+
+    private func remove(_ volume: DockerVolume) async {
+        guard let client = appState.client else { return }
+        do {
+            try await client.removeVolume(name: volume.name)
+            Haptics.notify(.success)
+            volumes.removeAll { $0.id == volume.id }
+            toastMessage = "Removed \(volume.name)"
+        } catch {
+            Haptics.notify(.error)
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func prune() async {
+        guard let client = appState.client else { return }
+        do {
+            let summary = try await client.pruneVolumes()
+            Haptics.notify(.success)
+            toastMessage = summary.reclaimedBytes > 0
+                ? "Reclaimed \(Format.bytes(summary.reclaimedBytes))."
+                : "Unused volumes pruned."
+            await reload()
+        } catch {
+            Haptics.notify(.error)
+            self.error = error.localizedDescription
         }
     }
 }
@@ -46,37 +155,121 @@ struct VolumesView: View {
 struct NetworksView: View {
     @Environment(AppState.self) private var appState
     @State private var networks: [DockerNetwork] = []
+    @State private var searchText = ""
     @State private var error: String?
-    @State private var loaded = false
+    @State private var toastMessage: String?
+    @State private var isLoading = false
+    @State private var networkToDelete: DockerNetwork?
+
+    private var filtered: [DockerNetwork] {
+        guard !searchText.isEmpty else { return networks }
+        return networks.filter {
+            $0.name.localizedCaseInsensitiveContains(searchText) ||
+            ($0.driver?.localizedCaseInsensitiveContains(searchText) ?? false)
+        }
+    }
 
     var body: some View {
         List {
-            if let error { ErrorBanner(message: error).listRowInsets(EdgeInsets()) }
-            ForEach(networks) { network in
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(network.name).font(.body.weight(.medium))
-                        Text("\(network.driver ?? "—") · \(network.scope ?? "—")")
-                            .font(.caption).foregroundStyle(.secondary)
+            if let error {
+                ErrorBanner(message: error) { Task { await reload() } }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            if filtered.isEmpty && !isLoading {
+                EmptyStateView(
+                    title: networks.isEmpty ? "No Networks" : "No Matches",
+                    message: networks.isEmpty ? "No Docker networks found." : "Try a different search.",
+                    systemImage: "network"
+                )
+                .frame(minHeight: 240)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(filtered) { network in
+                    Card(padding: 14) {
+                        HStack(spacing: Theme.Spacing.md) {
+                            Image(systemName: "network")
+                                .font(.body)
+                                .foregroundStyle(Theme.Color.indigo)
+                                .frame(width: 34, height: 34)
+                                .background(Theme.Color.indigo.opacity(0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(network.name)
+                                    .font(.subheadline.weight(.semibold))
+                                HStack(spacing: 6) {
+                                    Text("\(network.driver ?? "—") · \(network.scope ?? "—")")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    if let subnet = network.subnet {
+                                        Text(subnet)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                            }
+                            Spacer()
+                            if network.isBuiltIn {
+                                Pill(text: "System", tint: Theme.Color.stopped)
+                            }
+                        }
                     }
-                    Spacer()
-                    Image(systemName: "network").foregroundStyle(.tertiary)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .swipeActions(edge: .trailing) {
+                        if !network.isBuiltIn {
+                            Button(role: .destructive) {
+                                networkToDelete = network
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
+                    }
                 }
-                .padding(.vertical, 2)
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.Color.background)
+        .background(ScreenBackground())
         .navigationTitle("Networks")
-        .overlay {
-            if networks.isEmpty && loaded {
-                EmptyStateView(title: "No Networks", message: "No networks found.", systemImage: "network")
+        .searchable(text: $searchText, prompt: "Search networks")
+        .confirmationDialog(
+            "Delete network \(networkToDelete?.name ?? "")?",
+            isPresented: Binding(get: { networkToDelete != nil }, set: { if !$0 { networkToDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let net = networkToDelete {
+                Button("Delete Network", role: .destructive) { Task { await remove(net) } }
             }
         }
-        .task {
-            guard let client = appState.client else { return }
-            do { networks = try await client.networks() } catch { self.error = error.localizedDescription }
-            loaded = true
+        .toast($toastMessage)
+        .overlay { if isLoading && networks.isEmpty { ProgressView() } }
+        .refreshable { await reload() }
+        .task { await reload() }
+    }
+
+    private func reload() async {
+        guard let client = appState.client else { return }
+        isLoading = true
+        error = nil
+        do { networks = try await client.networks() }
+        catch { self.error = error.localizedDescription }
+        isLoading = false
+    }
+
+    private func remove(_ network: DockerNetwork) async {
+        guard let client = appState.client else { return }
+        do {
+            try await client.removeNetwork(id: network.id)
+            Haptics.notify(.success)
+            networks.removeAll { $0.id == network.id }
+            toastMessage = "Removed \(network.name)"
+        } catch {
+            Haptics.notify(.error)
+            self.error = error.localizedDescription
         }
     }
 }

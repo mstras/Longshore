@@ -4,39 +4,82 @@ import SwiftUI
 @Observable
 final class ContainersModel {
     var containers: [DockerContainer] = []
+    var perContainerCPU: [String: Double] = [:]
     var isLoading = false
     var errorMessage: String?
     var searchText = ""
     var filter: Filter = .all
+    var sortOrder: SortOrder = .status
+
+    var isCheckingUpdates = false
+    var isUpdating = false
+    var statusMessage: String?
 
     enum Filter: String, CaseIterable, Identifiable {
-        case all, running, stopped
+        case all, running, stopped, updates
         var id: String { rawValue }
-        var label: String { rawValue.capitalized }
+        var label: String {
+            switch self {
+            case .all:     return "All"
+            case .running: return "Running"
+            case .stopped: return "Stopped"
+            case .updates: return "Updates"
+            }
+        }
+    }
+
+    enum SortOrder: String, CaseIterable, Identifiable {
+        case status, name, updatesFirst
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .status:       return "Status"
+            case .name:         return "Name (A–Z)"
+            case .updatesFirst: return "Updates First"
+            }
+        }
     }
 
     func load(_ client: APIClient) async {
         isLoading = true
         errorMessage = nil
-        do { containers = try await client.containers() }
-        catch { errorMessage = error.localizedDescription }
+        do {
+            let list = try await client.containers()
+            containers = list
+            let runningIDs = list.filter { $0.state.isRunning }.map(\.id)
+            if let usage = try? await client.hostUsage(running: runningIDs) {
+                perContainerCPU = usage.perContainerCPU
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
         isLoading = false
     }
 
     func perform(_ action: ContainerAction, on container: DockerContainer, client: APIClient) async {
         do {
             try await client.perform(action, on: container.id)
+            Haptics.notify(.success)
+            statusMessage = "\(container.displayName): \(action.label.lowercased()) sent."
             await load(client)
         } catch {
+            Haptics.notify(.error)
             errorMessage = error.localizedDescription
         }
     }
 
-    var isCheckingUpdates = false
-    var isUpdating = false
-    var statusMessage: String?
+    var runningCount: Int { containers.filter { $0.state.isRunning }.count }
+    var stoppedCount: Int { containers.filter { !$0.state.isRunning }.count }
+    var updatesAvailableCount: Int { containers.filter(\.updateAvailable).count }
 
-    var updatesAvailableCount: Int { containers.filter { $0.updateAvailable }.count }
+    func count(for f: Filter) -> Int {
+        switch f {
+        case .all:     return containers.count
+        case .running: return runningCount
+        case .stopped: return stoppedCount
+        case .updates: return updatesAvailableCount
+        }
+    }
 
     func checkUpdates(_ client: APIClient) async {
         isCheckingUpdates = true
@@ -44,10 +87,12 @@ final class ContainersModel {
         do {
             try await client.checkForUpdates()
             await load(client)
+            Haptics.notify(.success)
             statusMessage = updatesAvailableCount == 0
                 ? "Everything is up to date."
                 : "\(updatesAvailableCount) update\(updatesAvailableCount == 1 ? "" : "s") available."
         } catch {
+            Haptics.notify(.error)
             errorMessage = error.localizedDescription
         }
     }
@@ -57,9 +102,11 @@ final class ContainersModel {
         defer { isUpdating = false }
         do {
             try await client.updateContainer(id: container.id)
-            await load(client)
+            Haptics.notify(.success)
             statusMessage = "\(container.displayName) updated."
+            await load(client)
         } catch {
+            Haptics.notify(.error)
             errorMessage = error.localizedDescription
         }
     }
@@ -69,25 +116,48 @@ final class ContainersModel {
         defer { isUpdating = false }
         do {
             try await client.updateAllContainers()
+            Haptics.notify(.success)
+            statusMessage = "All containers updated."
             await load(client)
-            statusMessage = "Containers updated."
         } catch {
+            Haptics.notify(.error)
             errorMessage = error.localizedDescription
         }
     }
 
     var filtered: [DockerContainer] {
-        containers.filter { c in
+        let matching = containers.filter { c in
             let matchesFilter: Bool
             switch filter {
             case .all:     matchesFilter = true
             case .running: matchesFilter = c.state.isRunning
             case .stopped: matchesFilter = !c.state.isRunning
+            case .updates: matchesFilter = c.updateAvailable
             }
             let matchesSearch = searchText.isEmpty ||
                 c.displayName.localizedCaseInsensitiveContains(searchText) ||
-                c.image.localizedCaseInsensitiveContains(searchText)
+                c.image.localizedCaseInsensitiveContains(searchText) ||
+                (c.stackName?.localizedCaseInsensitiveContains(searchText) ?? false)
             return matchesFilter && matchesSearch
+        }
+
+        return matching.sorted { a, b in
+            switch sortOrder {
+            case .name:
+                return a.displayName.localizedCaseInsensitiveCompare(b.displayName) == .orderedAscending
+            case .updatesFirst:
+                if a.updateAvailable != b.updateAvailable { return a.updateAvailable }
+                if a.state.sortPriority != b.state.sortPriority {
+                    return a.state.sortPriority < b.state.sortPriority
+                }
+                return a.displayName.localizedCaseInsensitiveCompare(b.displayName) == .orderedAscending
+            case .status:
+                if a.state.sortPriority != b.state.sortPriority {
+                    return a.state.sortPriority < b.state.sortPriority
+                }
+                if a.updateAvailable != b.updateAvailable { return a.updateAvailable }
+                return a.displayName.localizedCaseInsensitiveCompare(b.displayName) == .orderedAscending
+            }
         }
     }
 }
@@ -96,72 +166,27 @@ struct ContainersView: View {
     @Environment(AppState.self) private var appState
     @State private var model = ContainersModel()
     @State private var showingCreate = false
+    @State private var confirmUpdateAll = false
+    @State private var containerToRemove: DockerContainer?
+    @State private var duplicateTarget: DockerContainer?
+    @State private var quickLogsTarget: DockerContainer?
+    @State private var quickTerminalTarget: DockerContainer?
 
     var body: some View {
         NavigationStack {
-            Group {
-                if model.filtered.isEmpty && !model.isLoading {
-                    EmptyStateView(title: "No Containers",
-                                   message: "Nothing matches your filter.",
-                                   systemImage: "shippingbox")
-                } else {
-                    List {
-                        if model.updatesAvailableCount > 0 {
-                            updateAllBanner
-                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                                .listRowSeparator(.hidden)
-                        }
-                        ForEach(model.filtered) { container in
-                            NavigationLink {
-                                ContainerDetailView(container: container)
-                            } label: {
-                                ContainerRow(container: container)
-                            }
-                            .swipeActions(edge: .leading) {
-                                if !container.state.isRunning {
-                                    Button {
-                                        Task { await act(.start, container) }
-                                    } label: { Label("Start", systemImage: "play.fill") }
-                                    .tint(Theme.Color.running)
-                                }
-                                if container.updateAvailable {
-                                    Button {
-                                        Task { await runUpdate(container) }
-                                    } label: { Label("Update", systemImage: "arrow.down.circle") }
-                                    .tint(Theme.Color.accent)
-                                }
-                            }
-                            .swipeActions(edge: .trailing) {
-                                if container.state.isRunning {
-                                    Button {
-                                        Task { await act(.restart, container) }
-                                    } label: { Label("Restart", systemImage: "arrow.clockwise") }
-                                    .tint(Theme.Color.paused)
-                                    Button(role: .destructive) {
-                                        Task { await act(.stop, container) }
-                                    } label: { Label("Stop", systemImage: "stop.fill") }
-                                }
-                            }
-                        }
-                    }
-                }
+            ZStack(alignment: .bottomTrailing) {
+                contentList
+                floatingAddButton
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.Color.background)
+            .background(ScreenBackground())
             .navigationTitle("Containers")
-            .searchable(text: $model.searchText, prompt: "Search containers")
+            .searchable(text: $model.searchText, prompt: "Search containers, images, stacks")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Picker("Filter", selection: $model.filter) {
-                        ForEach(ContainersModel.Filter.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                }
-                ToolbarItem(placement: .principal) {
                     EnvironmentMenu()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: Theme.Spacing.lg) {
+                    HStack(spacing: Theme.Spacing.md) {
                         Button {
                             Task { await checkUpdates() }
                         } label: {
@@ -172,30 +197,218 @@ struct ContainersView: View {
                             }
                         }
                         .disabled(model.isCheckingUpdates)
-                        Button {
-                            showingCreate = true
-                        } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Check for image updates")
+
+                        Menu {
+                            Picker("Sort by", selection: $model.sortOrder) {
+                                ForEach(ContainersModel.SortOrder.allCases) { order in
+                                    Text(order.label).tag(order)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                        }
+                        .accessibilityLabel("Sort containers")
                     }
                 }
             }
             .sheet(isPresented: $showingCreate) {
                 CreateContainerView { Task { await reload() } }
             }
-            .overlay(alignment: .bottom) {
-                if let msg = model.statusMessage {
-                    Text(msg)
-                        .font(.footnote)
-                        .padding(Theme.Spacing.md)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding()
-                        .task {
-                            try? await Task.sleep(for: .seconds(2.5))
-                            model.statusMessage = nil
-                        }
+            .sheet(item: $duplicateTarget) { target in
+                CreateContainerView(basedOn: target) { Task { await reload() } }
+            }
+            .navigationDestination(item: $quickLogsTarget) { target in
+                ContainerLogsView(container: target)
+            }
+            .navigationDestination(item: $quickTerminalTarget) { target in
+                ContainerTerminalView(container: target)
+            }
+            .confirmationDialog(
+                "Update \(model.updatesAvailableCount) container\(model.updatesAvailableCount == 1 ? "" : "s")?",
+                isPresented: $confirmUpdateAll,
+                titleVisibility: .visible
+            ) {
+                Button("Pull & Recreate All") { Task { await runUpdateAll() } }
+            } message: {
+                Text("Affected containers will briefly restart while new images are applied.")
+            }
+            .confirmationDialog(
+                "Remove \(containerToRemove?.displayName ?? "container")?",
+                isPresented: Binding(
+                    get: { containerToRemove != nil },
+                    set: { if !$0 { containerToRemove = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let target = containerToRemove {
+                    Button("Remove Container", role: .destructive) {
+                        Task { await act(.remove, target) }
+                    }
                 }
             }
+            .toast($model.statusMessage)
             .refreshable { await reload() }
-            .task { await reload() }
+            .task {
+                applyRequestedFilter()
+                await reload()
+            }
+            .onChange(of: appState.requestedContainerFilter) { _, _ in
+                applyRequestedFilter()
+            }
+        }
+    }
+
+    private var contentList: some View {
+        List {
+            if let error = model.errorMessage {
+                ErrorBanner(message: error) { Task { await reload() } }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            filterBar
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+
+            if model.updatesAvailableCount > 0 && model.filter != .stopped {
+                updateAllBanner
+                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            if model.filtered.isEmpty && !model.isLoading {
+                EmptyStateView(
+                    title: model.containers.isEmpty ? "No Containers" : "No Matches",
+                    message: model.containers.isEmpty
+                        ? "Tap + to launch your first container."
+                        : "Try clearing your search or switching filters.",
+                    systemImage: "shippingbox",
+                    actionTitle: model.filter != .all ? "Show All" : nil,
+                    action: model.filter != .all ? { model.filter = .all } : nil
+                )
+                .frame(minHeight: 280)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(model.filtered) { container in
+                    ZStack {
+                        NavigationLink {
+                            ContainerDetailView(container: container)
+                        } label: {
+                            EmptyView()
+                        }
+                        .opacity(0)
+
+                        Card(padding: 14) {
+                            CompactContainerRow(
+                                container: container,
+                                cpuPercent: model.perContainerCPU[container.id]
+                            )
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        if !container.state.isRunning {
+                            Button {
+                                Task { await act(.start, container) }
+                            } label: { Label("Start", systemImage: "play.fill") }
+                            .tint(Theme.Color.running)
+                        }
+                        if container.updateAvailable {
+                            Button {
+                                Task { await runUpdate(container) }
+                            } label: { Label("Update", systemImage: "arrow.up.circle.fill") }
+                            .tint(Theme.Color.accent)
+                        }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if container.state.isRunning {
+                            Button(role: .destructive) {
+                                Task { await act(.stop, container) }
+                            } label: { Label("Stop", systemImage: "stop.fill") }
+                            Button {
+                                Task { await act(.restart, container) }
+                            } label: { Label("Restart", systemImage: "arrow.clockwise") }
+                            .tint(Theme.Color.paused)
+                        } else {
+                            Button(role: .destructive) {
+                                containerToRemove = container
+                            } label: { Label("Remove", systemImage: "trash") }
+                        }
+                    }
+                    .contextMenu {
+                        Button { quickLogsTarget = container } label: {
+                            Label("View Logs", systemImage: "doc.plaintext")
+                        }
+                        if container.state.isRunning {
+                            Button { quickTerminalTarget = container } label: {
+                                Label("Open Terminal", systemImage: "terminal")
+                            }
+                            Divider()
+                            Button { Task { await act(.restart, container) } } label: {
+                                Label("Restart", systemImage: "arrow.clockwise")
+                            }
+                            Button { Task { await act(.pause, container) } } label: {
+                                Label("Pause", systemImage: "pause.fill")
+                            }
+                            Button(role: .destructive) { Task { await act(.stop, container) } } label: {
+                                Label("Stop", systemImage: "stop.fill")
+                            }
+                        } else {
+                            Button { Task { await act(.start, container) } } label: {
+                                Label("Start", systemImage: "play.fill")
+                            }
+                        }
+                        if container.updateAvailable {
+                            Button { Task { await runUpdate(container) } } label: {
+                                Label("Update Image", systemImage: "arrow.up.circle")
+                            }
+                        }
+                        Divider()
+                        Button { duplicateTarget = container } label: {
+                            Label("Duplicate / Recreate", systemImage: "plus.square.on.square")
+                        }
+                        Button(role: .destructive) { containerToRemove = container } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                    }
+                }
+
+                // Bottom breathing room for the floating action button
+                Color.clear
+                    .frame(height: 76)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(ContainersModel.Filter.allCases) { f in
+                    if f != .updates || model.updatesAvailableCount > 0 {
+                        FilterChip(
+                            title: f.label,
+                            count: model.count(for: f),
+                            isSelected: model.filter == f
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                model.filter = f
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
         }
     }
 
@@ -212,16 +425,22 @@ struct ContainersView: View {
             }
             Spacer()
             Button {
-                Task { await runUpdateAll() }
+                Haptics.impact(.medium)
+                confirmUpdateAll = true
             } label: {
                 if model.isUpdating {
                     ProgressView()
                 } else {
-                    Text("Update all").font(.subheadline.weight(.semibold))
+                    Text("Update all")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.Color.accentInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Theme.Color.accent)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(ScalePressButtonStyle())
             .disabled(model.isUpdating)
         }
         .padding(Theme.Spacing.md)
@@ -229,8 +448,34 @@ struct ContainersView: View {
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .stroke(Theme.Color.accent.opacity(0.25), lineWidth: 1)
+                .stroke(Theme.Color.accentBorder, lineWidth: 1)
         )
+    }
+
+    private var floatingAddButton: some View {
+        Button {
+            Haptics.impact(.medium)
+            showingCreate = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Theme.Color.accentInk)
+                .frame(width: 54, height: 54)
+                .background(Theme.Color.accent)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: Theme.Color.accent.opacity(0.42), radius: 14, y: 6)
+        }
+        .buttonStyle(ScalePressButtonStyle())
+        .padding(.trailing, 20)
+        .padding(.bottom, 16)
+        .accessibilityLabel("Create new container")
+    }
+
+    private func applyRequestedFilter() {
+        guard let req = appState.requestedContainerFilter,
+              let parsed = ContainersModel.Filter(rawValue: req) else { return }
+        model.filter = parsed
+        appState.requestedContainerFilter = nil
     }
 
     private func reload() async {
@@ -256,46 +501,6 @@ struct ContainersView: View {
     private func act(_ action: ContainerAction, _ container: DockerContainer) async {
         guard let client = appState.client else { return }
         await model.perform(action, on: container, client: client)
-    }
-}
-
-// MARK: - Row
-
-struct ContainerRow: View {
-    let container: DockerContainer
-
-    var body: some View {
-        HStack(spacing: Theme.Spacing.md) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(container.state.color)
-                .frame(width: 4)
-                .frame(maxHeight: .infinity)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(container.displayName)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                Text(container.image)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                HStack(spacing: Theme.Spacing.sm) {
-                    StatusBadge(state: container.state)
-                    if let stack = container.stackName {
-                        Label(stack, systemImage: "square.stack.3d.up")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    if container.updateAvailable {
-                        Pill(text: "Update", systemImage: "arrow.up")
-                    }
-                }
-            }
-            Spacer()
-        }
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
     }
 }
 
