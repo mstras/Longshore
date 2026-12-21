@@ -39,6 +39,16 @@ Dockhand project. It talks to your own self-hosted Dockhand instance over its RE
   </tr>
 </table>
 
+**Light mode**
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/dashboard-light.png" width="200"><br><sub>Dashboard</sub></td>
+    <td align="center"><img src="screenshots/detail-light.png" width="200"><br><sub>Container detail</sub></td>
+    <td align="center"><img src="screenshots/more-light.png" width="200"><br><sub>Appearance switcher</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## What's inside
