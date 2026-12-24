@@ -160,3 +160,7 @@ LongshoreWidgets/    WidgetBundle, home-screen status widget, Control Center wid
 - Already modeled on Yomo: live logs, **interactive terminal (exec)**, **container create / recreate**, and **WidgetKit** home-screen + Control Center widgets.
 - Further extensions: **Live Activities** for long-running image pulls, image pull/prune actions, and stack YAML editing.
 - TLS bypass is strictly opt-in per server and intended only for trusted internal networks.
+
+## License
+
+Copyright © 2026 Michael Strasser. All rights reserved. The source code is published for viewing only: it may not be used, copied, modified, hosted or redistributed without written permission. See [LICENSE](LICENSE).
