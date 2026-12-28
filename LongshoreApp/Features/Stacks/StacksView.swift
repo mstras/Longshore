@@ -71,7 +71,9 @@ struct StacksView: View {
                     EmptyStateView(
                         title: model.stacks.isEmpty ? "No Stacks" : "No Matches",
                         message: model.stacks.isEmpty
-                            ? "No Compose stacks found on this environment."
+                            ? (appState.capabilities.contains(.stacksWrite)
+                                ? "No Compose stacks found on this environment."
+                                : "No containers with Compose project labels were found on this Docker host.")
                             : "No stacks match \"\(model.searchText)\".",
                         systemImage: "square.stack.3d.up"
                     )
@@ -94,10 +96,12 @@ struct StacksView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .swipeActions(edge: .trailing) {
-                            Button {
-                                Task { await restart(stack) }
-                            } label: { Label("Restart", systemImage: "arrow.clockwise") }
-                            .tint(Theme.Color.paused)
+                            if appState.capabilities.contains(.stacksWrite) {
+                                Button {
+                                    Task { await restart(stack) }
+                                } label: { Label("Restart", systemImage: "arrow.clockwise") }
+                                .tint(Theme.Color.paused)
+                            }
                         }
                     }
                 }
@@ -147,24 +151,28 @@ struct StacksView: View {
 
                 Spacer()
 
-                Button {
-                    Haptics.impact(.light)
-                    Task { await toggle(stack) }
-                } label: {
-                    if model.busyStackID == stack.id {
-                        ProgressView().controlSize(.small)
-                            .frame(width: 34, height: 34)
-                    } else {
-                        Image(systemName: stack.state.isRunning ? "stop.fill" : "play.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(stack.state.isRunning ? Theme.Color.error : Theme.Color.running)
-                            .frame(width: 34, height: 34)
-                            .background((stack.state.isRunning ? Theme.Color.error : Theme.Color.running).opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                if appState.capabilities.contains(.stacksWrite) {
+                    Button {
+                        Haptics.impact(.light)
+                        Task { await toggle(stack) }
+                    } label: {
+                        if model.busyStackID == stack.id {
+                            ProgressView().controlSize(.small)
+                                .frame(width: 34, height: 34)
+                        } else {
+                            Image(systemName: stack.state.isRunning ? "stop.fill" : "play.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(stack.state.isRunning ? Theme.Color.error : Theme.Color.running)
+                                .frame(width: 34, height: 34)
+                                .background((stack.state.isRunning ? Theme.Color.error : Theme.Color.running).opacity(0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
                     }
+                    .buttonStyle(ScalePressButtonStyle())
+                    .disabled(model.busyStackID != nil)
+                } else {
+                    Pill(text: "Read-only", tint: Theme.Color.stopped)
                 }
-                .buttonStyle(ScalePressButtonStyle())
-                .disabled(model.busyStackID != nil)
             }
         }
     }

@@ -187,21 +187,23 @@ struct ContainersView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: Theme.Spacing.md) {
-                        Button {
-                            Task { await checkUpdates() }
-                        } label: {
-                            if model.isCheckingUpdates {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "arrow.triangle.2.circlepath")
+                        if appState.capabilities.contains(.containerUpdates) {
+                            Button {
+                                Task { await checkUpdates() }
+                            } label: {
+                                if model.isCheckingUpdates {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                }
                             }
+                            .disabled(model.isCheckingUpdates)
+                            .accessibilityLabel("Check for image updates")
                         }
-                        .disabled(model.isCheckingUpdates)
-                        .accessibilityLabel("Check for image updates")
 
                         Menu {
                             Picker("Sort by", selection: $model.sortOrder) {
-                                ForEach(ContainersModel.SortOrder.allCases) { order in
+                                ForEach(availableSortOrders) { order in
                                     Text(order.label).tag(order)
                                 }
                             }
@@ -273,7 +275,7 @@ struct ContainersView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
-            if model.updatesAvailableCount > 0 && model.filter != .stopped {
+            if appState.capabilities.contains(.containerUpdates) && model.updatesAvailableCount > 0 && model.filter != .stopped {
                 updateAllBanner
                     .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
                     .listRowBackground(Color.clear)
@@ -320,7 +322,7 @@ struct ContainersView: View {
                             } label: { Label("Start", systemImage: "play.fill") }
                             .tint(Theme.Color.running)
                         }
-                        if container.updateAvailable {
+                        if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
                             Button {
                                 Task { await runUpdate(container) }
                             } label: { Label("Update", systemImage: "arrow.up.circle.fill") }
@@ -343,12 +345,16 @@ struct ContainersView: View {
                         }
                     }
                     .contextMenu {
-                        Button { quickLogsTarget = container } label: {
-                            Label("View Logs", systemImage: "doc.plaintext")
+                        if appState.capabilities.contains(.logs) {
+                            Button { quickLogsTarget = container } label: {
+                                Label("View Logs", systemImage: "doc.plaintext")
+                            }
                         }
                         if container.state.isRunning {
-                            Button { quickTerminalTarget = container } label: {
-                                Label("Open Terminal", systemImage: "terminal")
+                            if appState.capabilities.contains(.exec) {
+                                Button { quickTerminalTarget = container } label: {
+                                    Label("Open Terminal", systemImage: "terminal")
+                                }
                             }
                             Divider()
                             Button { Task { await act(.restart, container) } } label: {
@@ -365,7 +371,7 @@ struct ContainersView: View {
                                 Label("Start", systemImage: "play.fill")
                             }
                         }
-                        if container.updateAvailable {
+                        if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
                             Button { Task { await runUpdate(container) } } label: {
                                 Label("Update Image", systemImage: "arrow.up.circle")
                             }
@@ -395,7 +401,7 @@ struct ContainersView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(ContainersModel.Filter.allCases) { f in
-                    if f != .updates || model.updatesAvailableCount > 0 {
+                    if f != .updates || (appState.capabilities.contains(.containerUpdates) && model.updatesAvailableCount > 0) {
                         FilterChip(
                             title: f.label,
                             count: model.count(for: f),
@@ -469,6 +475,13 @@ struct ContainersView: View {
         .padding(.trailing, 20)
         .padding(.bottom, 16)
         .accessibilityLabel("Create new container")
+    }
+
+    private var availableSortOrders: [ContainersModel.SortOrder] {
+        if appState.capabilities.contains(.containerUpdates) {
+            return ContainersModel.SortOrder.allCases
+        }
+        return ContainersModel.SortOrder.allCases.filter { $0 != .updatesFirst }
     }
 
     private func applyRequestedFilter() {

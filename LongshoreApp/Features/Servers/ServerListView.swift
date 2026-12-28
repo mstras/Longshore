@@ -46,7 +46,7 @@ struct ServerListView: View {
                                             .foregroundStyle(Theme.Color.paused)
                                     }
                                 }
-                                Text("\(server.displayHost) · \(server.authMethod.label)")
+                                Text("\(server.backendKind.shortLabel) · \(server.displayHost) · \(server.authMethod.label)")
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
                             }

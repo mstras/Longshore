@@ -67,7 +67,7 @@ struct DashboardView: View {
 
                     kpiStrip
 
-                    if model.updatesAvailableCount > 0 {
+                    if appState.capabilities.contains(.containerUpdates) && model.updatesAvailableCount > 0 {
                         updatesBanner
                     }
 
@@ -187,14 +187,16 @@ struct DashboardView: View {
             }
             .buttonStyle(ScalePressButtonStyle())
 
-            Button {
-                Haptics.selection()
-                appState.selectedTab = .stacks
-            } label: {
-                MetricTile(title: "Stacks", value: "\(model.stacks.count)",
-                           systemImage: "square.stack.3d.up", tint: Theme.Color.accent)
+            if appState.capabilities.contains(.stacksRead) {
+                Button {
+                    Haptics.selection()
+                    appState.selectedTab = .stacks
+                } label: {
+                    MetricTile(title: "Stacks", value: "\(model.stacks.count)",
+                               systemImage: "square.stack.3d.up", tint: Theme.Color.accent)
+                }
+                .buttonStyle(ScalePressButtonStyle())
             }
-            .buttonStyle(ScalePressButtonStyle())
         }
     }
 

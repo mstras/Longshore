@@ -135,7 +135,7 @@ struct ContainerDetailView: View {
                     ErrorBanner(message: error)
                 }
 
-                if container.updateAvailable {
+                if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
                     updateCTA
                 }
 
@@ -349,10 +349,18 @@ struct ContainerDetailView: View {
                     }
                 }
 
-                IconActionButton(label: "Shell", systemImage: "terminal", isDisabled: !container.state.isRunning) {
+                IconActionButton(
+                    label: "Shell",
+                    systemImage: "terminal",
+                    isDisabled: !container.state.isRunning || !appState.capabilities.contains(.exec)
+                ) {
                     navigateToTerminal = true
                 }
-                IconActionButton(label: "Logs", systemImage: "doc.plaintext") {
+                IconActionButton(
+                    label: "Logs",
+                    systemImage: "doc.plaintext",
+                    isDisabled: !appState.capabilities.contains(.logs)
+                ) {
                     navigateToLogs = true
                 }
             }

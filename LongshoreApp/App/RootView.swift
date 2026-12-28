@@ -47,7 +47,7 @@ struct WelcomeView: View {
                     VStack(spacing: Theme.Spacing.sm) {
                         Text("Longshore")
                             .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                        Text("Native iOS control for your Dockhand hosts, containers, stacks, and live logs.")
+                        Text("Native iOS control for your Dockhand, Portainer, and Docker Engine hosts.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -59,9 +59,9 @@ struct WelcomeView: View {
                     VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                         featureRow("gauge.with.dots.needle.33percent", "Live Telemetry", "CPU, memory rings, and per-container sparklines")
                         HairlineDivider()
-                        featureRow("point.3.connected.trianglepath.dotted", "Multi-Host Hawser", "Switch between local and remote Docker daemons")
+                        featureRow("point.3.connected.trianglepath.dotted", "Multi-Backend Support", "Connect to Dockhand, Portainer, or Docker Engine")
                         HairlineDivider()
-                        featureRow("terminal.fill", "Logs & Interactive Shell", "Filterable SSE logs and WebSocket exec terminal")
+                        featureRow("terminal.fill", "Logs & Interactive Shell", "Live log streaming and interactive container exec")
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.lg)
@@ -134,9 +134,11 @@ struct MainTabView: View {
                 .tabItem { Label("Containers", systemImage: "shippingbox.fill") }
                 .tag(AppTab.containers)
 
-            StacksView()
-                .tabItem { Label("Stacks", systemImage: "square.stack.3d.up.fill") }
-                .tag(AppTab.stacks)
+            if appState.capabilities.contains(.stacksRead) {
+                StacksView()
+                    .tabItem { Label("Stacks", systemImage: "square.stack.3d.up.fill") }
+                    .tag(AppTab.stacks)
+            }
 
             ImagesView()
                 .tabItem { Label("Images", systemImage: "opticaldisc.fill") }
