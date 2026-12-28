@@ -31,6 +31,14 @@ struct ServerListView: View {
                         appState.select(server.id)
                     } label: {
                         HStack(spacing: Theme.Spacing.md) {
+                            Image(systemName: server.backendKind.symbol)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(server.backendKind.tint)
+                                .frame(width: 34, height: 34)
+                                .background(
+                                    server.backendKind.tint.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                )
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(server.name)

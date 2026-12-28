@@ -47,6 +47,25 @@ enum BackendKind: String, Codable, CaseIterable, Identifiable, Hashable {
         case .dockerEngine:         return .none
         }
     }
+
+    /// SF Symbol used to mark the backend in lists and switchers.
+    var symbol: String {
+        switch self {
+        case .dockhand:     return "shippingbox.fill"
+        case .portainer:    return "cube.transparent.fill"
+        case .dockerEngine: return "cube.fill"
+        }
+    }
+
+    /// Accent tint for the backend badge — orange for the native app,
+    /// distinct muted hues for the two external backends.
+    var tint: Color {
+        switch self {
+        case .dockhand:     return Color(light: 0xB4701B, dark: 0xEAA53C)
+        case .portainer:    return Color(light: 0x1C7FB8, dark: 0x4FB8E8)
+        case .dockerEngine: return Color(light: 0x475569, dark: 0x94A3B8)
+        }
+    }
 }
 
 enum AuthMethod: String, Codable, CaseIterable, Identifiable {

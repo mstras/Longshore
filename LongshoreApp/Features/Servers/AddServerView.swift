@@ -33,7 +33,7 @@ struct AddServerView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Server Type") {
+                Section {
                     Picker("Backend", selection: $backendKind) {
                         ForEach(BackendKind.allCases) { kind in
                             Text(kind.shortLabel).tag(kind)
@@ -51,6 +51,14 @@ struct AddServerView: View {
                         }
                         testResult = nil
                     }
+                } header: {
+                    HStack(spacing: 6) {
+                        Image(systemName: backendKind.symbol)
+                            .foregroundStyle(backendKind.tint)
+                        Text("Server Type")
+                    }
+                } footer: {
+                    Text(backendHelp)
                 }
 
                 Section("Server") {
@@ -141,6 +149,17 @@ struct AddServerView: View {
                 handleCertImport(result)
             }
             .onAppear(perform: loadForEditing)
+        }
+    }
+
+    private var backendHelp: String {
+        switch backendKind {
+        case .dockhand:
+            return "Connects to your self-hosted Dockhand instance over its REST/WebSocket API (default port 3000). Use an API token (Profile → API tokens) or your username and password."
+        case .portainer:
+            return "Connects to Portainer CE/BE (default HTTPS port 9443). Generate an API access token under My account → Access tokens and paste it above. Longshore proxies Docker calls through the selected endpoint."
+        case .dockerEngine:
+            return "Connects straight to a Docker Engine API socket. Exposing it over plain TCP (:2375) is unauthenticated — only do this on a trusted LAN. For anything reachable, enable TLS (:2376) and import a client certificate: convert your client cert + key to a .p12 bundle (openssl pkcs12 -export -inkey key.pem -in cert.pem -out client.p12) and select Client TLS Cert below."
         }
     }
 

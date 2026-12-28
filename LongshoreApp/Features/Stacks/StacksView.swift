@@ -67,6 +67,21 @@ struct StacksView: View {
                         .listRowSeparator(.hidden)
                 }
 
+                if appState.capabilities.contains(.stacksRead)
+                    && !appState.capabilities.contains(.stacksWrite)
+                    && !model.stacks.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle")
+                            .foregroundStyle(.secondary)
+                        Text("Read-only — grouped from Compose project labels on this Docker host. Start/stop isn't available for a raw Docker Engine.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+
                 if model.filtered.isEmpty && !model.isLoading {
                     EmptyStateView(
                         title: model.stacks.isEmpty ? "No Stacks" : "No Matches",
