@@ -49,8 +49,8 @@ private func adaptiveColor(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, C
     })
 }
 
-private let accent = adaptiveColor(light: (0.051, 0.659, 0.584), dark: (0.176, 0.878, 0.788))
-private let accentInk = adaptiveColor(light: (1.0, 1.0, 1.0), dark: (0.016, 0.141, 0.125))
+private let accent = adaptiveColor(light: (0.706, 0.439, 0.106), dark: (0.918, 0.647, 0.235))
+private let accentInk = adaptiveColor(light: (1.0, 1.0, 1.0), dark: (0.102, 0.071, 0.024))
 private let indigo = adaptiveColor(light: (0.357, 0.380, 0.902), dark: (0.545, 0.576, 0.973))
 private let runningColor = adaptiveColor(light: (0.082, 0.639, 0.290), dark: (0.204, 0.827, 0.604))
 

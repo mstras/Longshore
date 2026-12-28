@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset="utf-8"><style>
 :root{
---bg:#0A0E12;--card:#161C24;--card2:#1A212A;--raised:#1F2731;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.11);
---ink:#EBF0F4;--sub:#8B98A5;--sub2:#616D79;--acc:#2DE0C9;--accink:#042420;--accsoft:#102320;--accline:rgba(45,224,201,.28);
+--bg:#0E0F11;--card:#161C24;--card2:#1A212A;--raised:#1F2731;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.11);
+--ink:#EBF0F4;--sub:#8B98A5;--sub2:#616D79;--acc:#EAA53C;--accink:#1A1206;--accsoft:#211808;--accline:rgba(234,165,60,.28);
 --ind:#8B93F8;--run:#34D39A;--amb:#FBBF24;--slate:#6B7785;--red:#F8716F;--console:#060A0D;--track:#242D37;
 --sans:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;--disp:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;
 --mono:'Cascadia Code','Consolas','DejaVu Sans Mono',ui-monospace,monospace;
@@ -62,7 +62,7 @@ font-size:12px;font-weight:600;padding:6px 11px;border-radius:999px}
 <symbol id="upc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 15.5v-7M9 11l3-3 3 3"/></symbol>
 <symbol id="downc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 8.5v7M9 13l3 3 3-3"/></symbol>
 <symbol id="arr" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></symbol>
-<symbol id="checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M8 12.2l2.8 2.8L16.2 9" stroke="#042420" stroke-width="2.2"/></symbol>
+<symbol id="checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M8 12.2l2.8 2.8L16.2 9" stroke="#1A1206" stroke-width="2.2"/></symbol>
 <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
 <symbol id="layers" viewBox="0 0 24 24"><path d="M12 3.5l8.5 4.5-8.5 4.5L3.5 8z"/><path d="M4 12.5l8 4.3 8-4.3"/></symbol>
 <symbol id="box" viewBox="0 0 24 24"><path d="M12 3l8 4.3v9.4L12 21l-8-4.3V7.3z"/><path d="M4 7.5l8 4.3 8-4.3M12 21v-9.2"/></symbol>
@@ -165,7 +165,7 @@ font-size:12px;font-weight:600;padding:6px 11px;border-radius:999px}
       <div class="card" style="display:flex;align-items:center;gap:11px;padding:11px 13px;opacity:.6"><span class="dot" style="background:var(--slate)"></span><div style="flex:1"><div style="font-size:13.5px;font-weight:600">old-backup-job</div><div class="mono sub" style="font-size:10.5px">alpine:3.20</div></div><span class="sub" style="font-size:11px">Exited</span></div>
     </div>
   </div>
-  <div style="position:absolute;right:18px;bottom:86px;width:50px;height:50px;border-radius:16px;background:var(--acc);display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px -6px rgba(45,224,201,.5)"><svg class="i" style="width:24px;height:24px;color:var(--accink);stroke-width:2.5"><use href="#plus"/></svg></div>
+  <div style="position:absolute;right:18px;bottom:86px;width:50px;height:50px;border-radius:16px;background:var(--acc);display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px -6px rgba(234,165,60,.5)"><svg class="i" style="width:24px;height:24px;color:var(--accink);stroke-width:2.5"><use href="#plus"/></svg></div>
   <div class="tabs"><div class="tab"><svg class="i"><use href="#grid"/></svg>Overview</div><div class="tab on"><svg class="i"><use href="#box"/></svg>Containers</div><div class="tab"><svg class="i"><use href="#layers"/></svg>Stacks</div><div class="tab"><svg class="i"><use href="#disc"/></svg>Images</div><div class="tab"><svg class="i"><use href="#dots"/></svg>More</div></div>
 </div></div><div class="caption">Containers &amp; Filter Chips</div></div>
 
@@ -177,7 +177,7 @@ font-size:12px;font-weight:600;padding:6px 11px;border-radius:999px}
     <div style="display:flex;align-items:center;gap:7px;margin:0 0 11px 28px"><span class="mono sub" style="font-size:10.5px">owncloud/ocis:latest · Up 3d</span><span class="pill" style="font-size:9px;padding:2px 7px;background:rgba(52,211,153,.14);color:var(--run)">Healthy</span></div>
     <div class="btnP" style="padding:12px;font-size:13px"><svg class="i" style="width:17px;height:17px"><use href="#upc"/></svg>Update container</div>
     <div class="card" style="padding:14px;margin-top:11px">
-      <div style="display:flex;justify-content:space-between;align-items:center"><span class="sec" style="font-size:9.5px">CPU</span><div style="display:flex;align-items:center;gap:10px"><svg width="64" height="18" viewBox="0 0 64 18"><path d="M0 14 L10 12 L20 15 L30 9 L40 11 L50 6 L64 8 L64 18 L0 18 Z" fill="rgba(45,224,201,.18)"/><path d="M0 14 L10 12 L20 15 L30 9 L40 11 L50 6 L64 8" fill="none" stroke="var(--acc)" stroke-width="1.8" stroke-linecap="round"/></svg><span class="num" style="font-size:15px">4.2<span style="font-size:10px;color:var(--sub)">%</span></span></div></div>
+      <div style="display:flex;justify-content:space-between;align-items:center"><span class="sec" style="font-size:9.5px">CPU</span><div style="display:flex;align-items:center;gap:10px"><svg width="64" height="18" viewBox="0 0 64 18"><path d="M0 14 L10 12 L20 15 L30 9 L40 11 L50 6 L64 8 L64 18 L0 18 Z" fill="rgba(234,165,60,.18)"/><path d="M0 14 L10 12 L20 15 L30 9 L40 11 L50 6 L64 8" fill="none" stroke="var(--acc)" stroke-width="1.8" stroke-linecap="round"/></svg><span class="num" style="font-size:15px">4.2<span style="font-size:10px;color:var(--sub)">%</span></span></div></div>
       <div style="height:7px;background:var(--track);border-radius:5px;margin:7px 0 13px"><div style="width:12%;height:7px;background:var(--acc);border-radius:5px"></div></div>
       <div style="display:flex;justify-content:space-between;align-items:center"><span class="sec" style="font-size:9.5px">MEMORY</span><div style="display:flex;align-items:center;gap:8px"><svg width="56" height="18" viewBox="0 0 56 18"><path d="M0 11 L11 10 L22 10 L33 9 L44 8 L56 9 L56 18 L0 18 Z" fill="rgba(139,147,248,.18)"/><path d="M0 11 L11 10 L22 10 L33 9 L44 8 L56 9" fill="none" stroke="var(--ind)" stroke-width="1.8" stroke-linecap="round"/></svg><span class="mono sub" style="font-size:10.5px">312 MB / 2 GB</span></div></div>
       <div style="height:7px;background:var(--track);border-radius:5px;margin-top:7px"><div style="width:16%;height:7px;background:var(--ind);border-radius:5px"></div></div>
