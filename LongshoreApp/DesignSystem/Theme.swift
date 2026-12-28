@@ -72,50 +72,50 @@ enum Haptics {
 
 enum Theme {
     enum Color {
-        /// System tint (asset, teal) — used for the global accent and active states.
+        /// System tint (asset, amber-orange) — used for the global accent and active states.
         static let accent       = SwiftUI.Color("AccentColor")
         /// High-contrast ink rendered on top of filled accent pills/buttons.
-        static let accentInk    = SwiftUI.Color(light: 0xFFFFFF, dark: 0x042420)
+        static let accentInk    = SwiftUI.Color(light: 0xFFFFFF, dark: 0x1A1206)
         /// Pale accent wash behind pills, banners and the selected environment.
-        static let accentSoft   = SwiftUI.Color(light: 0xE2F6F2, dark: 0x102320)
+        static let accentSoft   = SwiftUI.Color(light: 0xF6ECD9, dark: 0x211808)
         /// Subtle accent hairline border.
         static let accentBorder = SwiftUI.Color(uiColor: UIColor { trait in
             trait.userInterfaceStyle == .dark
-                ? UIColor(red: 0.176, green: 0.878, blue: 0.788, alpha: 0.28)
-                : UIColor(red: 0.051, green: 0.659, blue: 0.584, alpha: 0.28)
+                ? UIColor(red: 0.918, green: 0.647, blue: 0.235, alpha: 0.28)
+                : UIColor(red: 0.706, green: 0.439, blue: 0.106, alpha: 0.28)
         })
         /// Secondary hue (memory, images) so two series read apart at a glance.
         static let indigo       = SwiftUI.Color(light: 0x5B61E6, dark: 0x8B93F8)
 
-        static let background    = SwiftUI.Color(light: 0xF2F5F9, dark: 0x0A0E12)
-        static let backgroundTop = SwiftUI.Color(light: 0xE2F4F1, dark: 0x10161C)
-        static let surface       = SwiftUI.Color(light: 0xFFFFFF, dark: 0x161C24)
-        static let surfaceRaised = SwiftUI.Color(light: 0xF1F5F9, dark: 0x1F2731)
-        static let console       = SwiftUI.Color(light: 0x0F172A, dark: 0x060A0D)
+        static let background    = SwiftUI.Color(light: 0xF5F1E9, dark: 0x0E0F11)
+        static let backgroundTop = SwiftUI.Color(light: 0xFFFDF8, dark: 0x15161A)
+        static let surface       = SwiftUI.Color(light: 0xFFFDF8, dark: 0x1B1C21)
+        static let surfaceRaised = SwiftUI.Color(light: 0xF3EEE4, dark: 0x22242A)
+        static let console       = SwiftUI.Color(light: 0x1F1B16, dark: 0x08090B)
 
         /// Hairline border that defines cards in both themes.
         static let border = SwiftUI.Color(uiColor: UIColor { trait in
             trait.userInterfaceStyle == .dark
                 ? UIColor(white: 1, alpha: 0.07)
-                : UIColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 0.08)
+                : UIColor(red: 0.157, green: 0.118, blue: 0.039, alpha: 0.08)
         })
         /// Slightly stronger border for elevated cards and badges.
         static let borderStrong = SwiftUI.Color(uiColor: UIColor { trait in
             trait.userInterfaceStyle == .dark
                 ? UIColor(white: 1, alpha: 0.11)
-                : UIColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 0.14)
+                : UIColor(red: 0.157, green: 0.118, blue: 0.039, alpha: 0.14)
         })
         /// Soft ambient elevation shadow used in Light Mode only.
         static let cardShadow = SwiftUI.Color(uiColor: UIColor { trait in
             trait.userInterfaceStyle == .dark
                 ? .clear
-                : UIColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 0.05)
+                : UIColor(red: 0.157, green: 0.118, blue: 0.039, alpha: 0.05)
         })
         /// Neutral track behind progress bars / rings.
         static let track = SwiftUI.Color(uiColor: UIColor { trait in
             trait.userInterfaceStyle == .dark
                 ? UIColor(white: 1, alpha: 0.09)
-                : UIColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 0.08)
+                : UIColor(red: 0.157, green: 0.118, blue: 0.039, alpha: 0.08)
         })
 
         static let running = SwiftUI.Color(light: 0x15A34A, dark: 0x34D39A)
