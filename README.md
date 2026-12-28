@@ -1,8 +1,16 @@
-# Longshore for iOS
+<p align="center">
+  <img src="screenshots/banner.png" width="820" alt="Longshore — native iOS Docker management">
+</p>
 
-A native **SwiftUI** (iOS 17+) client for [Dockhand](https://dockhand.pro), built in the
-spirit of the *Yomo: Docker & Portainer* app — server-at-a-glance dashboards, full
-container lifecycle controls, live logs, stacks, images, and resources, all native on iPhone/iPad.
+<p align="center">
+  A native <b>SwiftUI</b> (iOS 17+) client for <a href="https://dockhand.pro">Dockhand</a> —
+  server-at-a-glance dashboards, full container lifecycle controls, live logs, terminal, stacks,
+  images, resources and widgets, all native on iPhone &amp; iPad.
+</p>
+
+<p align="center">
+  Redesigned around a warm <b>black &amp; orange</b> palette with first-class <b>Light</b> and <b>Dark</b> modes.
+</p>
 
 This is an **independent, third-party client**. It is not affiliated with or endorsed by the
 Dockhand project. It talks to your own self-hosted Dockhand instance over its REST/WebSocket API.
