@@ -24,7 +24,7 @@ final class ImagesModel {
         }
     }
 
-    func load(_ client: APIClient) async {
+    func load(_ client: any ContainerBackend) async {
         isLoading = true
         errorMessage = nil
         async let conts = client.containers()
@@ -44,7 +44,7 @@ final class ImagesModel {
         return inUseImageNames.contains(image.displayTag)
     }
 
-    func pull(_ reference: String, client: APIClient) async -> Bool {
+    func pull(_ reference: String, client: any ContainerBackend) async -> Bool {
         isWorking = true
         errorMessage = nil
         defer { isWorking = false }
@@ -61,7 +61,7 @@ final class ImagesModel {
         }
     }
 
-    func remove(_ image: DockerImage, client: APIClient) async {
+    func remove(_ image: DockerImage, client: any ContainerBackend) async {
         isWorking = true
         errorMessage = nil
         defer { isWorking = false }
@@ -76,7 +76,7 @@ final class ImagesModel {
         }
     }
 
-    func prune(_ client: APIClient) async {
+    func prune(_ client: any ContainerBackend) async {
         isWorking = true
         errorMessage = nil
         defer { isWorking = false }

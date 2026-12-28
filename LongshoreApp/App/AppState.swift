@@ -10,13 +10,15 @@ enum AppTab: Int, Hashable {
 }
 
 /// Central, observable app state. Owns the configured servers, the current
-/// selection, navigation shortcuts, and the live `APIClient`.
+/// selection, navigation shortcuts, and the live `ContainerBackend`.
 @MainActor
 @Observable
 final class AppState {
     var servers: [Server] = []
     var selectedServerID: UUID?
-    private(set) var client: APIClient?
+    private(set) var client: (any ContainerBackend)?
+
+    var capabilities: BackendCapabilities { client?.capabilities ?? .dockhand }
 
     var isDemoMode = false
     var selectedTab: AppTab = .overview

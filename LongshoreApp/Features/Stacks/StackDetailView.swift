@@ -16,7 +16,7 @@ final class StackDetailModel {
         self.stack = stack
     }
 
-    func load(client: APIClient) async {
+    func load(client: any ContainerBackend) async {
         isLoading = true
         errorMessage = nil
         async let conts = client.containers()
@@ -31,7 +31,7 @@ final class StackDetailModel {
         isLoading = false
     }
 
-    func setRunning(_ running: Bool, client: APIClient) async {
+    func setRunning(_ running: Bool, client: any ContainerBackend) async {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -47,7 +47,7 @@ final class StackDetailModel {
         }
     }
 
-    func restart(client: APIClient) async {
+    func restart(client: any ContainerBackend) async {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -62,7 +62,7 @@ final class StackDetailModel {
         }
     }
 
-    func update(client: APIClient) async {
+    func update(client: any ContainerBackend) async {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -77,7 +77,7 @@ final class StackDetailModel {
         }
     }
 
-    func saveCompose(client: APIClient) async -> Bool {
+    func saveCompose(client: any ContainerBackend) async -> Bool {
         isSavingYAML = true
         errorMessage = nil
         defer { isSavingYAML = false }

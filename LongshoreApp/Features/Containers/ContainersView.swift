@@ -40,7 +40,7 @@ final class ContainersModel {
         }
     }
 
-    func load(_ client: APIClient) async {
+    func load(_ client: any ContainerBackend) async {
         isLoading = true
         errorMessage = nil
         do {
@@ -56,7 +56,7 @@ final class ContainersModel {
         isLoading = false
     }
 
-    func perform(_ action: ContainerAction, on container: DockerContainer, client: APIClient) async {
+    func perform(_ action: ContainerAction, on container: DockerContainer, client: any ContainerBackend) async {
         do {
             try await client.perform(action, on: container.id)
             Haptics.notify(.success)
@@ -81,7 +81,7 @@ final class ContainersModel {
         }
     }
 
-    func checkUpdates(_ client: APIClient) async {
+    func checkUpdates(_ client: any ContainerBackend) async {
         isCheckingUpdates = true
         defer { isCheckingUpdates = false }
         do {
@@ -97,7 +97,7 @@ final class ContainersModel {
         }
     }
 
-    func update(_ container: DockerContainer, client: APIClient) async {
+    func update(_ container: DockerContainer, client: any ContainerBackend) async {
         isUpdating = true
         defer { isUpdating = false }
         do {
@@ -111,7 +111,7 @@ final class ContainersModel {
         }
     }
 
-    func updateAll(_ client: APIClient) async {
+    func updateAll(_ client: any ContainerBackend) async {
         isUpdating = true
         defer { isUpdating = false }
         do {

@@ -50,4 +50,49 @@ enum KeychainStore {
         ]
         SecItemDelete(query as CFDictionary)
     }
+
+    // MARK: - mTLS client identity (PKCS#12)
+
+    private static func clientIdentityAccount(for id: UUID) -> String {
+        "\(id.uuidString).mtls.p12"
+    }
+
+    static func setClientIdentityData(_ data: Data?, for id: UUID) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: clientIdentityAccount(for: id)
+        ]
+        SecItemDelete(query as CFDictionary)
+
+        guard let data, !data.isEmpty else { return }
+
+        var attributes = query
+        attributes[kSecValueData as String] = data
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        SecItemAdd(attributes as CFDictionary, nil)
+    }
+
+    static func clientIdentityData(for id: UUID) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: clientIdentityAccount(for: id),
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return data
+    }
+
+    static func deleteClientIdentityData(for id: UUID) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: clientIdentityAccount(for: id)
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 }

@@ -10,7 +10,7 @@ final class StacksModel {
     var statusMessage: String?
     var searchText = ""
 
-    func load(_ client: APIClient) async {
+    func load(_ client: any ContainerBackend) async {
         isLoading = true
         errorMessage = nil
         do { stacks = try await client.stacks() }
@@ -18,7 +18,7 @@ final class StacksModel {
         isLoading = false
     }
 
-    func toggle(_ stack: ComposeStack, client: APIClient) async {
+    func toggle(_ stack: ComposeStack, client: any ContainerBackend) async {
         busyStackID = stack.id
         defer { busyStackID = nil }
         let start = !stack.state.isRunning
@@ -33,7 +33,7 @@ final class StacksModel {
         }
     }
 
-    func restart(_ stack: ComposeStack, client: APIClient) async {
+    func restart(_ stack: ComposeStack, client: any ContainerBackend) async {
         busyStackID = stack.id
         defer { busyStackID = nil }
         do {

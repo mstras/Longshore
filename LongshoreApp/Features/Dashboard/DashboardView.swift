@@ -10,7 +10,7 @@ final class DashboardModel {
     var isLoading = false
     var errorMessage: String?
 
-    func load(_ client: APIClient) async {
+    func load(_ client: any ContainerBackend) async {
         isLoading = true
         errorMessage = nil
         async let infoResult = client.systemInfo()
