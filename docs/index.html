@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Longshore — Privacy Policy</title>
+<style>
+  :root{
+    --bg:#0A0E12; --bg2:#121820; --card:#161C24; --line:rgba(255,255,255,.08);
+    --ink:#EBF0F4; --sub:#8B98A5; --acc:#2DE0C9;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(120% 70% at 50% -10%,#10161C,var(--bg) 55%);
+       color:var(--ink);font-family:var(--sans);line-height:1.65;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:720px;margin:0 auto;padding:64px 24px 96px}
+  .brand{display:flex;align-items:center;gap:14px;margin-bottom:40px}
+  .mark{width:44px;height:44px;border-radius:12px;background:var(--acc);display:flex;
+        align-items:center;justify-content:center;flex:none}
+  .mark svg{width:26px;height:26px}
+  .brand b{font-size:19px;letter-spacing:-.2px}
+  h1{font-size:30px;letter-spacing:-.6px;margin:0 0 6px}
+  .updated{color:var(--sub);font-size:14px;margin-bottom:36px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px 30px;margin-bottom:18px}
+  h2{font-size:15px;letter-spacing:.4px;text-transform:uppercase;color:var(--acc);margin:0 0 10px}
+  p{margin:0 0 14px;color:#D4DCE2}
+  p:last-child{margin-bottom:0}
+  a{color:var(--acc);text-decoration:none}
+  .foot{color:var(--sub);font-size:13px;margin-top:28px}
+  strong{color:var(--ink)}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#042420" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l8 4.3v9.4L12 21l-8-4.3V7.3z"/><path d="M4 7.5l8 4.3 8-4.3M12 21v-9.2"/>
+        </svg>
+      </span>
+      <b>Longshore</b>
+    </div>
+
+    <h1>Privacy Policy</h1>
+    <div class="updated">Last updated: December 2026</div>
+
+    <div class="card">
+      <h2>The short version</h2>
+      <p>Longshore does not collect, store, or transmit any personal data to its developer or any third party. There is no analytics, tracking, or advertising of any kind.</p>
+    </div>
+
+    <div class="card">
+      <h2>What the app connects to</h2>
+      <p>Longshore is a client for the Docker servers <strong>you</strong> configure. It communicates only with the server addresses you add, over HTTPS. Container data, logs, statistics, and terminal sessions are fetched directly from your own servers and are never routed through or stored by the developer.</p>
+    </div>
+
+    <div class="card">
+      <h2>Credentials &amp; data storage</h2>
+      <p>Server addresses and API tokens are stored locally on your device in the iOS Keychain. They are sent only to the servers you add, and never to the developer or any outside service.</p>
+      <p>Deleting the app removes all stored data from your device.</p>
+    </div>
+
+    <div class="card">
+      <h2>Demo mode</h2>
+      <p>Longshore includes a demo mode that displays built-in sample data with no network connection, account, or credentials. No data is collected or transmitted in demo mode.</p>
+    </div>
+
+    <div class="card">
+      <h2>Contact</h2>
+      <p>Questions about this policy? Email <a href="mailto:REPLACE_WITH_YOUR_EMAIL">REPLACE_WITH_YOUR_EMAIL</a>.</p>
+    </div>
+
+    <div class="foot">Longshore is a third-party application and is not affiliated with Docker, Inc.</div>
+  </div>
+</body>
+</html>
