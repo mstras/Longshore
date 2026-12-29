@@ -4,9 +4,6 @@ import SwiftUI
 /// (environments) managed by a single Dockhand instance via Hawser.
 struct EnvironmentMenu: View {
     @Environment(AppState.self) private var appState
-    // Toolbar items don't always resolve dynamic UIColors against the forced
-    // appearance, so drive the chip's wash off SwiftUI's own colorScheme.
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if !appState.environments.isEmpty {
@@ -50,17 +47,12 @@ struct EnvironmentMenu: View {
         .foregroundStyle(Theme.Color.accent)
         .padding(.horizontal, 11)
         .padding(.vertical, 6)
-        .background(chipBackground)
+        // A translucent accent fill composites over whatever the nav bar
+        // actually is, so the chip reads correctly in light AND dark without
+        // depending on the (unreliable) toolbar color-scheme resolution.
+        .background(Theme.Color.accent.opacity(0.16))
         .clipShape(Capsule())
         .overlay(Capsule().stroke(Theme.Color.accentBorder, lineWidth: 1))
-    }
-
-    /// accentSoft equivalent, resolved via the SwiftUI color scheme so it
-    /// tracks the in-app appearance toggle inside the toolbar.
-    private var chipBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0.129, green: 0.094, blue: 0.031)   // 0x211808
-            : Color(red: 0.965, green: 0.925, blue: 0.851)   // 0xF6ECD9
     }
 
     private func title(_ env: DockerEnvironment) -> String {
