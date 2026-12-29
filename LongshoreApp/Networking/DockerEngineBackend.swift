@@ -271,9 +271,11 @@ final class DockerEngineBackend: ContainerBackend, @unchecked Sendable {
         try await send(path: "/images/\(Endpoint.seg(id))", method: "DELETE")
     }
 
-    func pruneImages() async throws -> PruneSummary {
-        if isDemo { return PruneSummary(reclaimedBytes: 96_000_000, removedCount: 1) }
-        let data = try await send(path: "/images/prune", method: "POST")
+    func pruneImages(all: Bool) async throws -> PruneSummary {
+        if isDemo { return PruneSummary(reclaimedBytes: 96_000_000, removedCount: all ? 3 : 1) }
+        var query: [URLQueryItem] = []
+        if all { query.append(.init(name: "filters", value: #"{"dangling":["false"]}"#)) }
+        let data = try await send(path: "/images/prune", method: "POST", query: query)
         return DockerEngineWire.parsePruneSummary(from: data)
     }
 

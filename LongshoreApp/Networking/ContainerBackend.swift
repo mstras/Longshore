@@ -83,7 +83,7 @@ protocol ContainerBackend: AnyObject, Sendable {
     func images() async throws -> [DockerImage]
     func pullImage(_ reference: String) async throws
     func removeImage(id: String) async throws
-    func pruneImages() async throws -> PruneSummary
+    func pruneImages(all: Bool) async throws -> PruneSummary
 
     // Volumes & Networks
     func volumes() async throws -> [DockerVolume]

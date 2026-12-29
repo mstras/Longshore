@@ -76,16 +76,18 @@ final class ImagesModel {
         }
     }
 
-    func prune(_ client: any ContainerBackend) async {
+    func prune(_ client: any ContainerBackend, all: Bool) async {
         isWorking = true
         errorMessage = nil
         defer { isWorking = false }
         do {
-            let summary = try await client.pruneImages()
+            let summary = try await client.pruneImages(all: all)
             Haptics.notify(.success)
-            statusMessage = summary.reclaimedBytes > 0
-                ? "Reclaimed \(Format.bytes(summary.reclaimedBytes))."
-                : "Unused images pruned."
+            if summary.reclaimedBytes > 0 {
+                statusMessage = "Reclaimed \(Format.bytes(summary.reclaimedBytes))."
+            } else {
+                statusMessage = all ? "No unused images to prune." : "No dangling images to prune."
+            }
             await load(client)
         } catch {
             Haptics.notify(.error)
@@ -127,6 +129,7 @@ struct ImagesView: View {
     @State private var showingPull = false
     @State private var pullReference = ""
     @State private var confirmPrune = false
+    @State private var pendingPruneAll = false
     @State private var imageToDelete: DockerImage?
 
     var body: some View {
@@ -188,12 +191,23 @@ struct ImagesView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: Theme.Spacing.md) {
                         if !model.unusedImages.isEmpty {
-                            Button {
-                                confirmPrune = true
+                            Menu {
+                                Button {
+                                    pendingPruneAll = false
+                                    confirmPrune = true
+                                } label: {
+                                    Label("Prune Dangling Images", systemImage: "trash.slash")
+                                }
+                                Button(role: .destructive) {
+                                    pendingPruneAll = true
+                                    confirmPrune = true
+                                } label: {
+                                    Label("Prune Unused Images", systemImage: "trash")
+                                }
                             } label: {
                                 Image(systemName: "trash.slash")
                             }
-                            .accessibilityLabel("Prune unused images")
+                            .accessibilityLabel("Prune images")
                         }
                         Button {
                             pullReference = ""
@@ -207,15 +221,17 @@ struct ImagesView: View {
             }
             .sheet(isPresented: $showingPull) { pullSheet }
             .confirmationDialog(
-                "Prune unused images?",
+                pendingPruneAll ? "Prune all unused images?" : "Prune dangling images?",
                 isPresented: $confirmPrune,
                 titleVisibility: .visible
             ) {
-                Button("Prune (\(Format.bytes(model.unusedSize)))", role: .destructive) {
-                    Task { await runPrune() }
+                Button(pendingPruneAll ? "Prune Unused" : "Prune Dangling", role: .destructive) {
+                    Task { await runPrune(all: pendingPruneAll) }
                 }
             } message: {
-                Text("Removes dangling and unused images to reclaim disk space.")
+                Text(pendingPruneAll
+                    ? "Removes ALL images not used by any container, including tagged ones. (up to \(Format.bytes(model.unusedSize)))"
+                    : "Removes only dangling (untagged) image layers.")
             }
             .confirmationDialog(
                 "Delete \(imageToDelete?.displayTag ?? "image")?",
@@ -363,9 +379,9 @@ struct ImagesView: View {
         await model.load(client)
     }
 
-    private func runPrune() async {
+    private func runPrune(all: Bool) async {
         guard let client = appState.client else { return }
-        await model.prune(client)
+        await model.prune(client, all: all)
     }
 
     private func runDelete(_ image: DockerImage) async {

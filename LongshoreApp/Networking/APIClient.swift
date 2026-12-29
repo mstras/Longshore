@@ -31,7 +31,7 @@ struct Endpoint {
     static func environments() -> Endpoint { .init(path: "/api/environments", method: "GET") }
 
     static func systemInfo(_ e: String) -> Endpoint { .init(path: "/api/system/info", method: "GET", query: env(e)) }
-    static func systemPrune(_ e: String) -> Endpoint { .init(path: "/api/system/prune", method: "DELETE", query: env(e)) }
+    static func systemPrune(_ e: String) -> Endpoint { .init(path: "/api/prune/all", method: "POST", query: env(e)) }
 
     static func containers(_ e: String) -> Endpoint { .init(path: "/api/containers", method: "GET", query: env(e) + [.init(name: "all", value: "true")]) }
     static func containerStats(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/stats", method: "GET", query: env(e)) }
@@ -47,11 +47,15 @@ struct Endpoint {
     static func images(_ e: String) -> Endpoint { .init(path: "/api/images", method: "GET", query: env(e)) }
     static func pullImage(_ e: String) -> Endpoint { .init(path: "/api/images/pull", method: "POST", query: env(e)) }
     static func removeImage(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/images/\(seg(id))", method: "DELETE", query: env(e)) }
-    static func pruneImages(_ e: String) -> Endpoint { .init(path: "/api/images/prune", method: "DELETE", query: env(e)) }
+    static func pruneImages(_ e: String, all: Bool) -> Endpoint {
+        var q = env(e)
+        if all { q.append(.init(name: "dangling", value: "false")) }  // dangling=false → prune ALL unused
+        return .init(path: "/api/prune/images", method: "POST", query: q)
+    }
 
     static func volumes(_ e: String) -> Endpoint { .init(path: "/api/volumes", method: "GET", query: env(e)) }
     static func removeVolume(_ e: String, _ name: String) -> Endpoint { .init(path: "/api/volumes/\(seg(name))", method: "DELETE", query: env(e)) }
-    static func pruneVolumes(_ e: String) -> Endpoint { .init(path: "/api/volumes/prune", method: "DELETE", query: env(e)) }
+    static func pruneVolumes(_ e: String) -> Endpoint { .init(path: "/api/prune/volumes", method: "POST", query: env(e)) }
 
     static func networks(_ e: String) -> Endpoint { .init(path: "/api/networks", method: "GET", query: env(e)) }
     static func removeNetwork(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/networks/\(seg(id))", method: "DELETE", query: env(e)) }
@@ -298,9 +302,9 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
         try await send(.removeImage(environmentID, id))
     }
 
-    func pruneImages() async throws -> PruneSummary {
-        if isDemo { return PruneSummary(reclaimedBytes: 96_000_000, removedCount: 1) }
-        let data = try await send(.pruneImages(environmentID))
+    func pruneImages(all: Bool) async throws -> PruneSummary {
+        if isDemo { return PruneSummary(reclaimedBytes: 96_000_000, removedCount: all ? 3 : 1) }
+        let data = try await send(.pruneImages(environmentID, all: all))
         return Self.parsePruneSummary(from: data)
     }
 
@@ -408,13 +412,40 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
     // MARK: Helpers
 
     private static func parsePruneSummary(from data: Data) -> PruneSummary {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return PruneSummary(reclaimedBytes: 0, removedCount: 0)
+        // Plain JSON responses (volumes / networks / system-all): { success, result } or a bare Docker report.
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return summarizePrune(unwrapPruneResult(obj))
         }
+        // Image prune streams Server-Sent Events; the final `data:` line carries { success, result }.
+        if let text = String(data: data, encoding: .utf8) {
+            var last: [String: Any]?
+            for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                guard line.hasPrefix("data:") else { continue }
+                let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if let d = json.data(using: .utf8),
+                   let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                    last = o
+                }
+            }
+            if let last { return summarizePrune(unwrapPruneResult(last)) }
+        }
+        return PruneSummary(reclaimedBytes: 0, removedCount: 0)
+    }
+
+    /// Dockhand wraps the Docker report as { success, result: {...} }; unwrap to the report.
+    private static func unwrapPruneResult(_ obj: [String: Any]) -> [String: Any] {
+        (obj["result"] as? [String: Any]) ?? obj
+    }
+
+    private static func summarizePrune(_ obj: [String: Any]) -> PruneSummary {
         let bytes = (obj["SpaceReclaimed"] ?? obj["spaceReclaimed"] ?? obj["reclaimed"]) as? Double
             ?? Double((obj["SpaceReclaimed"] ?? obj["spaceReclaimed"] ?? 0) as? Int ?? 0)
-        let deleted = (obj["ImagesDeleted"] ?? obj["VolumesDeleted"] ?? obj["deleted"]) as? [Any]
-        let count = deleted?.count ?? (obj["count"] as? Int ?? 0)
+        var count = 0
+        for key in ["ImagesDeleted", "VolumesDeleted", "ContainersDeleted", "NetworksDeleted", "deleted"] {
+            if let arr = obj[key] as? [Any] { count += arr.count }
+        }
+        if count == 0, let c = obj["count"] as? Int { count = c }
         return PruneSummary(reclaimedBytes: bytes, removedCount: count)
     }
 }

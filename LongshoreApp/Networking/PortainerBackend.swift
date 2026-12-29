@@ -429,9 +429,11 @@ final class PortainerBackend: ContainerBackend, @unchecked Sendable {
         )
     }
 
-    func pruneImages() async throws -> PruneSummary {
-        if isDemo { return PruneSummary(reclaimedBytes: 96_000_000, removedCount: 1) }
-        let data = try await send(pathPrefix: dockerPrefix, path: "/images/prune", method: "POST")
+    func pruneImages(all: Bool) async throws -> PruneSummary {
+        if isDemo { return PruneSummary(reclaimedBytes: 96_000_000, removedCount: all ? 3 : 1) }
+        var query: [URLQueryItem] = []
+        if all { query.append(.init(name: "filters", value: #"{"dangling":["false"]}"#)) }
+        let data = try await send(pathPrefix: dockerPrefix, path: "/images/prune", method: "POST", query: query)
         return DockerEngineWire.parsePruneSummary(from: data)
     }
 
