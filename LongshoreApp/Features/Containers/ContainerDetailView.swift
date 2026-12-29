@@ -68,17 +68,30 @@ final class ContainerDetailModel {
         }
     }
 
-    func update(client: any ContainerBackend) async {
+    func update(
+        client: any ContainerBackend,
+        serverName: String = "Longshore",
+        environmentName: String = "Default"
+    ) async {
         guard !isUpdating else { return }
         isBusy = true
         isUpdating = true
         errorMessage = nil
+        let handle = OperationActivityManager.shared.start(
+            kind: .updateContainer,
+            title: "Updating \(container.displayName)",
+            detail: "Pulling latest image & recreating…",
+            serverName: serverName,
+            environmentName: environmentName
+        )
         defer {
+            handle.cancelIfUnfinished()
             isBusy = false
             isUpdating = false
         }
         do {
             try await client.updateContainer(id: container.id)
+            await handle.update(detail: "Verifying container state…")
             try? await client.checkForUpdates()
             await refreshContainer(client: client, fallbackAction: nil)
             if client.isDemo {
@@ -86,9 +99,11 @@ final class ContainerDetailModel {
             }
             Haptics.notify(.success)
             statusMessage = "\(container.displayName) updated."
+            await handle.succeed(detail: "\(container.displayName) updated")
         } catch {
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
+            await handle.fail(detail: error.localizedDescription)
         }
     }
 
@@ -687,7 +702,11 @@ struct ContainerDetailView: View {
 
     private func runUpdate() async {
         guard let client = appState.client else { return }
-        await model.update(client: client)
+        await model.update(
+            client: client,
+            serverName: appState.activeServerTitle,
+            environmentName: appState.currentEnvironmentName
+        )
         if appState.selectedContainer?.id == model.container.id {
             appState.selectedContainer = model.container
         }

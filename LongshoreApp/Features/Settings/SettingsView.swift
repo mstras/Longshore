@@ -127,16 +127,29 @@ struct MoreView: View {
         guard let client = appState.client else { return }
         isPruning = true
         errorMessage = nil
-        defer { isPruning = false }
+        let handle = OperationActivityManager.shared.start(
+            kind: .systemPrune,
+            title: "System prune",
+            detail: "Cleaning unused Docker data…",
+            serverName: appState.activeServerTitle,
+            environmentName: appState.currentEnvironmentName
+        )
+        defer {
+            handle.cancelIfUnfinished()
+            isPruning = false
+        }
         do {
             let summary = try await client.systemPrune()
             Haptics.notify(.success)
-            toastMessage = summary.reclaimedBytes > 0
-                ? "Reclaimed \(Format.bytes(summary.reclaimedBytes))."
-                : "System prune complete."
+            let detail = summary.reclaimedBytes > 0
+                ? "Reclaimed \(Format.bytes(summary.reclaimedBytes))"
+                : "System prune complete"
+            toastMessage = "\(detail)."
+            await handle.succeed(detail: detail)
         } catch {
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
+            await handle.fail(detail: error.localizedDescription)
         }
     }
 }

@@ -104,19 +104,37 @@ final class ImagesModel {
             || inUseImageNames.contains(Self.normalizedReference(image.displayTag))
     }
 
-    func pull(_ reference: String, client: any ContainerBackend) async -> Bool {
+    func pull(
+        _ reference: String,
+        client: any ContainerBackend,
+        serverName: String = "Longshore",
+        environmentName: String = "Default"
+    ) async -> Bool {
+        let cleanRef = reference.trimmingCharacters(in: .whitespacesAndNewlines)
         isWorking = true
         errorMessage = nil
-        defer { isWorking = false }
+        let handle = OperationActivityManager.shared.start(
+            kind: .pullImage,
+            title: "Pulling \(cleanRef)",
+            detail: "Downloading layers…",
+            serverName: serverName,
+            environmentName: environmentName
+        )
+        defer {
+            handle.cancelIfUnfinished()
+            isWorking = false
+        }
         do {
             try await client.pullImage(reference)
             Haptics.notify(.success)
-            statusMessage = "Pulled \(reference)"
+            statusMessage = "Pulled \(cleanRef)"
             await load(client)
+            await handle.succeed(detail: "Pulled \(cleanRef)")
             return true
         } catch {
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
+            await handle.fail(detail: error.localizedDescription)
             return false
         }
     }
@@ -136,24 +154,44 @@ final class ImagesModel {
         }
     }
 
-    func prune(_ client: any ContainerBackend, all: Bool) async {
+    func prune(
+        _ client: any ContainerBackend,
+        all: Bool,
+        serverName: String = "Longshore",
+        environmentName: String = "Default"
+    ) async {
         isWorking = true
         errorMessage = nil
-        defer { isWorking = false }
+        let handle = OperationActivityManager.shared.start(
+            kind: .pruneImages,
+            title: all ? "Pruning unused images" : "Pruning dangling images",
+            detail: "Reclaiming disk space…",
+            serverName: serverName,
+            environmentName: environmentName
+        )
+        defer {
+            handle.cancelIfUnfinished()
+            isWorking = false
+        }
         do {
             let summary = try await client.pruneImages(all: all)
             // Always re-fetch fresh images + containers so reclaimable space
             // is recomputed from post-prune server state (e.g. drops to 0 B).
             await load(client)
             Haptics.notify(.success)
+            let detail: String
             if summary.reclaimedBytes > 0 {
-                statusMessage = "Reclaimed \(Format.bytes(summary.reclaimedBytes))."
+                detail = "Reclaimed \(Format.bytes(summary.reclaimedBytes))"
+                statusMessage = "\(detail)."
             } else {
-                statusMessage = all ? "No unused images to prune." : "No dangling images to prune."
+                detail = all ? "No unused images to prune" : "No dangling images to prune"
+                statusMessage = "\(detail)."
             }
+            await handle.succeed(detail: detail)
         } catch {
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
+            await handle.fail(detail: error.localizedDescription)
         }
     }
 
@@ -465,7 +503,12 @@ struct ImagesView: View {
                         Button("Pull") {
                             Task {
                                 guard let client = appState.client else { return }
-                                if await model.pull(pullReference, client: client) {
+                                if await model.pull(
+                                    pullReference,
+                                    client: client,
+                                    serverName: appState.activeServerTitle,
+                                    environmentName: appState.currentEnvironmentName
+                                ) {
                                     showingPull = false
                                 }
                             }
@@ -490,7 +533,12 @@ struct ImagesView: View {
 
     private func runPrune(all: Bool) async {
         guard let client = appState.client else { return }
-        await model.prune(client, all: all)
+        await model.prune(
+            client,
+            all: all,
+            serverName: appState.activeServerTitle,
+            environmentName: appState.currentEnvironmentName
+        )
     }
 
     private func runDelete(_ image: DockerImage) async {

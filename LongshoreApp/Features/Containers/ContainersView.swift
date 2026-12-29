@@ -99,13 +99,26 @@ final class ContainersModel {
         }
     }
 
-    func update(_ container: DockerContainer, client: any ContainerBackend) async {
+    func update(
+        _ container: DockerContainer,
+        client: any ContainerBackend,
+        serverName: String = "Longshore",
+        environmentName: String = "Default"
+    ) async {
         guard !isUpdating else { return }
         isUpdating = true
         updatingCount = 1
         updatingTargetName = container.displayName
         errorMessage = nil
+        let handle = OperationActivityManager.shared.start(
+            kind: .updateContainer,
+            title: "Updating \(container.displayName)",
+            detail: "Pulling latest image & recreating…",
+            serverName: serverName,
+            environmentName: environmentName
+        )
         defer {
+            handle.cancelIfUnfinished()
             isUpdating = false
             updatingCount = 0
             updatingTargetName = nil
@@ -114,6 +127,7 @@ final class ContainersModel {
             try await client.updateContainer(id: container.id)
             // Re-run update check so Dockhand's pending-updates list clears,
             // then re-fetch containers + pending updates.
+            await handle.update(detail: "Verifying container state…")
             try? await client.checkForUpdates()
             await load(client)
             if filter == .updates && updatesAvailableCount == 0 {
@@ -121,28 +135,70 @@ final class ContainersModel {
             }
             Haptics.notify(.success)
             statusMessage = "\(container.displayName) updated."
+            await handle.succeed(detail: "\(container.displayName) updated")
         } catch {
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
+            await handle.fail(detail: error.localizedDescription)
         }
     }
 
-    func updateAll(_ client: any ContainerBackend) async {
+    func updateAll(
+        _ client: any ContainerBackend,
+        serverName: String = "Longshore",
+        environmentName: String = "Default"
+    ) async {
         guard !isUpdating else { return }
         let count = updatesAvailableCount
+        let total = max(count, 1)
         isUpdating = true
-        updatingCount = max(count, 1)
+        updatingCount = total
         updatingTargetName = nil
         errorMessage = nil
+        let handle = OperationActivityManager.shared.start(
+            kind: .updateAll,
+            title: total == 1 ? "Updating 1 container" : "Updating \(total) containers",
+            detail: "Pulling & recreating…",
+            serverName: serverName,
+            environmentName: environmentName,
+            completed: total > 1 ? 0 : nil,
+            total: total > 1 ? total : nil
+        )
+        var pollTask: Task<Void, Never>?
         defer {
+            pollTask?.cancel()
+            handle.cancelIfUnfinished()
             isUpdating = false
             updatingCount = 0
             updatingTargetName = nil
         }
+        if total > 1 && !client.isDemo {
+            pollTask = Task {
+                var lastReported = 0
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(4))
+                    guard !Task.isCancelled else { break }
+                    if let list = try? await client.containers() {
+                        let remaining = list.filter(\.updateAvailable).count
+                        let done = max(lastReported, min(total - 1, total - remaining))
+                        if done > lastReported {
+                            lastReported = done
+                            await handle.update(
+                                detail: "Updated \(done) of \(total) containers…",
+                                completed: done,
+                                total: total
+                            )
+                        }
+                    }
+                }
+            }
+        }
         do {
             try await client.updateAllContainers()
+            pollTask?.cancel()
             // Re-run update check so Dockhand's pending-updates list clears,
             // then re-fetch containers + pending updates.
+            await handle.update(detail: "Verifying container state…")
             try? await client.checkForUpdates()
             await load(client)
             if filter == .updates && updatesAvailableCount == 0 {
@@ -152,9 +208,16 @@ final class ContainersModel {
             statusMessage = count == 1
                 ? "1 container updated."
                 : "\(count) containers updated."
+            await handle.succeed(
+                detail: total == 1 ? "1 container updated" : "All \(total) containers updated",
+                completed: total > 1 ? total : nil,
+                total: total > 1 ? total : nil
+            )
         } catch {
+            pollTask?.cancel()
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
+            await handle.fail(detail: error.localizedDescription)
         }
     }
 
@@ -676,13 +739,22 @@ struct ContainersView: View {
 
     private func runUpdate(_ container: DockerContainer) async {
         guard let client = appState.client else { return }
-        await model.update(container, client: client)
+        await model.update(
+            container,
+            client: client,
+            serverName: appState.activeServerTitle,
+            environmentName: appState.currentEnvironmentName
+        )
         syncSelectedContainer()
     }
 
     private func runUpdateAll() async {
         guard let client = appState.client else { return }
-        await model.updateAll(client)
+        await model.updateAll(
+            client,
+            serverName: appState.activeServerTitle,
+            environmentName: appState.currentEnvironmentName
+        )
         syncSelectedContainer()
     }
 

@@ -62,18 +62,34 @@ final class StackDetailModel {
         }
     }
 
-    func update(client: any ContainerBackend) async {
+    func update(
+        client: any ContainerBackend,
+        serverName: String = "Longshore",
+        environmentName: String = "Default"
+    ) async {
         isBusy = true
         errorMessage = nil
-        defer { isBusy = false }
+        let handle = OperationActivityManager.shared.start(
+            kind: .stackRedeploy,
+            title: "Redeploying \(stack.name)",
+            detail: "Pulling images & recreating services…",
+            serverName: serverName,
+            environmentName: environmentName
+        )
+        defer {
+            handle.cancelIfUnfinished()
+            isBusy = false
+        }
         do {
             try await client.updateStack(stack.name)
             Haptics.notify(.success)
             statusMessage = "Stack images updated."
             await load(client: client)
+            await handle.succeed(detail: "\(stack.name) updated")
         } catch {
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
+            await handle.fail(detail: error.localizedDescription)
         }
     }
 
@@ -296,7 +312,11 @@ struct StackDetailView: View {
 
     private func update() async {
         guard let client = appState.client else { return }
-        await model.update(client: client)
+        await model.update(
+            client: client,
+            serverName: appState.activeServerTitle,
+            environmentName: appState.currentEnvironmentName
+        )
     }
 
     private func saveCompose() async {

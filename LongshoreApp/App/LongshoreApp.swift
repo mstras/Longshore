@@ -22,6 +22,7 @@ struct LongshoreApp: App {
                 // the in-app toggle differs. Mirror the choice onto the windows.
                 .onAppear { Self.applyWindowStyle(appearance.uiStyle) }
                 .onChange(of: appearanceRaw) { _, _ in Self.applyWindowStyle(appearance.uiStyle) }
+                .task { await OperationActivityManager.shared.endStaleActivities() }
         }
         .commands {
             CommandMenu("Navigate") {
