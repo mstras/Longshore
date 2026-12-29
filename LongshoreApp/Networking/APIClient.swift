@@ -78,6 +78,33 @@ struct Endpoint {
     static func execWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(seg(id))/terminal" }
 }
 
+// MARK: - Demo mutation tracker
+
+private actor DemoMutations {
+    private var updatedContainerIDs: Set<String> = []
+    private var prunedImageIDs: Set<String> = []
+
+    func markContainerUpdated(_ id: String) {
+        updatedContainerIDs.insert(id)
+    }
+
+    func markContainersUpdated(_ ids: [String]) {
+        updatedContainerIDs.formUnion(ids)
+    }
+
+    func isContainerUpdated(_ id: String) -> Bool {
+        updatedContainerIDs.contains(id)
+    }
+
+    func markImagesPruned(_ ids: [String]) {
+        prunedImageIDs.formUnion(ids)
+    }
+
+    func isImagePruned(_ id: String) -> Bool {
+        prunedImageIDs.contains(id)
+    }
+}
+
 // MARK: - API Client
 
 final class APIClient: ContainerBackend, @unchecked Sendable {
@@ -89,6 +116,7 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
     private let secretOverride: String?
     private let token: String?
     private let reauthGate = ReauthGate()
+    private let demoMutations = DemoMutations()
 
     /// When true, the client serves bundled sample data and performs no network I/O.
     let isDemo: Bool
@@ -103,6 +131,7 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.waitsForConnectivity = true
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpShouldSetCookies = true
         config.httpCookieAcceptPolicy = .always
         config.httpCookieStorage = .shared
@@ -122,7 +151,7 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
 
     // MARK: Request building
 
-    private func makeRequest(_ endpoint: Endpoint, body: Data? = nil) throws -> URLRequest {
+    private func makeRequest(_ endpoint: Endpoint, body: Data? = nil, timeout: TimeInterval? = nil) throws -> URLRequest {
         guard let base = server.baseURL,
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
             throw APIError.invalidURL
@@ -136,6 +165,8 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = endpoint.method
         req.httpShouldHandleCookies = true
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        if let timeout { req.timeoutInterval = timeout }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -148,8 +179,8 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
     }
 
     @discardableResult
-    private func send(_ endpoint: Endpoint, body: Data? = nil, allowReauth: Bool = true) async throws -> Data {
-        let request = try makeRequest(endpoint, body: body)
+    private func send(_ endpoint: Endpoint, body: Data? = nil, timeout: TimeInterval? = nil, allowReauth: Bool = true) async throws -> Data {
+        let request = try makeRequest(endpoint, body: body, timeout: timeout)
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
@@ -165,7 +196,7 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
                     try await reauthGate.run { [self] in
                         try await self.loginWithCredentials()
                     }
-                    return try await send(endpoint, body: body, allowReauth: false)
+                    return try await send(endpoint, body: body, timeout: timeout, allowReauth: false)
                 }
                 throw APIError.notAuthenticated
             case 403:
@@ -244,14 +275,22 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
 
     func systemPrune() async throws -> PruneSummary {
         if isDemo { return PruneSummary(reclaimedBytes: 318_000_000, removedCount: 4) }
-        let data = try await send(.systemPrune(environmentID))
+        let data = try await send(.systemPrune(environmentID), timeout: 300)
         return Self.parsePruneSummary(from: data)
     }
 
     // MARK: Containers
 
     func containers() async throws -> [DockerContainer] {
-        if isDemo { return SampleData.containers(for: environmentID) }
+        if isDemo {
+            var list = SampleData.containers(for: environmentID)
+            for i in list.indices {
+                if await demoMutations.isContainerUpdated(list[i].id) {
+                    list[i].updateAvailable = false
+                }
+            }
+            return list
+        }
         var list = try decode([DockerContainer].self, from: await send(.containers(environmentID)))
         // Dockhand records image-update status in a separate endpoint rather
         // than on each container object, so merge it onto the list here.
@@ -319,7 +358,15 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
     // MARK: Images
 
     func images() async throws -> [DockerImage] {
-        if isDemo { return SampleData.images }
+        if isDemo {
+            var remaining: [DockerImage] = []
+            for img in SampleData.images {
+                if !(await demoMutations.isImagePruned(img.id)) {
+                    remaining.append(img)
+                }
+            }
+            return remaining
+        }
         return try decode([DockerImage].self, from: await send(.images(environmentID)))
     }
 
@@ -329,17 +376,35 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
             return
         }
         let payload = try JSONSerialization.data(withJSONObject: ["image": reference.trimmingCharacters(in: .whitespaces)])
-        try await send(.pullImage(environmentID), body: payload)
+        try await send(.pullImage(environmentID), body: payload, timeout: 300)
     }
 
     func removeImage(id: String) async throws {
-        if isDemo { return }
+        if isDemo {
+            await demoMutations.markImagesPruned([id])
+            return
+        }
         try await send(.removeImage(environmentID, id))
     }
 
     func pruneImages(all: Bool) async throws -> PruneSummary {
-        if isDemo { return PruneSummary(reclaimedBytes: 96_000_000, removedCount: all ? 3 : 1) }
-        let data = try await send(.pruneImages(environmentID, all: all))
+        if isDemo {
+            let inUse = Set(SampleData.containers(for: environmentID).map(\.image))
+            var removed: [String] = []
+            var reclaimed = 0.0
+            for img in SampleData.images {
+                let alreadyPruned = await demoMutations.isImagePruned(img.id)
+                if alreadyPruned { continue }
+                let shouldRemove = all ? (img.isDangling || !inUse.contains(img.displayTag)) : img.isDangling
+                if shouldRemove {
+                    removed.append(img.id)
+                    reclaimed += img.sizeBytes
+                }
+            }
+            await demoMutations.markImagesPruned(removed)
+            return PruneSummary(reclaimedBytes: reclaimed, removedCount: removed.count)
+        }
+        let data = try await send(.pruneImages(environmentID, all: all), timeout: 300)
         return Self.parsePruneSummary(from: data)
     }
 
@@ -413,25 +478,34 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
 
     func checkForUpdates() async throws {
         if isDemo { return }
-        try await send(.checkUpdates(environmentID))
+        try await send(.checkUpdates(environmentID), timeout: 300)
     }
 
     func updateContainer(id: String) async throws {
-        if isDemo { return }
+        if isDemo {
+            try? await Task.sleep(for: .milliseconds(900))
+            await demoMutations.markContainerUpdated(id)
+            return
+        }
         // repullImage ensures the newer image is actually pulled before the
         // container is recreated (otherwise it just recreates the same image).
         let body = try JSONSerialization.data(withJSONObject: ["repullImage": true, "startAfterUpdate": true])
-        try await send(.updateContainer(environmentID, id), body: body)
+        try await send(.updateContainer(environmentID, id), body: body, timeout: 300)
     }
 
     func updateAllContainers() async throws {
-        if isDemo { return }
+        if isDemo {
+            try? await Task.sleep(for: .milliseconds(1200))
+            let ids = SampleData.containers(for: environmentID).filter(\.updateAvailable).map(\.id)
+            await demoMutations.markContainersUpdated(ids)
+            return
+        }
         // Dockhand's batch-update recreates a specific set of containers with
         // their latest images; target the ones flagged with pending updates.
         let ids = Array(try await pendingUpdates().ids)
         guard !ids.isEmpty else { return }
         let body = try JSONSerialization.data(withJSONObject: ["containerIds": ids])
-        try await send(.updateAll(environmentID), body: body)
+        try await send(.updateAll(environmentID), body: body, timeout: 300)
     }
 
     // MARK: Logs / Terminal

@@ -286,6 +286,8 @@ struct DockerContainer: Identifiable, Codable, Hashable {
     var stackName: String?
     /// True when Dockhand has detected a newer image for this container.
     var updateAvailable: Bool = false
+    /// Backing image digest/ID when supplied by Docker/Dockhand (helps match in-use images).
+    var imageID: String? = nil
 
     var state: ContainerState { ContainerState(raw: stateRaw) }
 
@@ -372,6 +374,7 @@ extension DockerContainer {
         } else {
             self.updateAvailable = false
         }
+        self.imageID = str(["ImageID", "imageId", "imageID"])
     }
 }
 
@@ -705,6 +708,8 @@ struct DockerImage: Identifiable, Codable, Hashable {
     var repoTags: [String]?
     var sizeBytes: Double
     var created: Date?
+    var containerCount: Int? = nil
+    var inUse: Bool? = nil
 
     var displayTag: String { repoTags?.first(where: { $0 != "<none>:<none>" }) ?? "<none>" }
     var isDangling: Bool { displayTag == "<none>" }
@@ -771,6 +776,16 @@ extension DockerImage {
         self.sizeBytes = dbl(["Size", "sizeBytes", "size"]) ?? 0
         self.created = (try? c.decode(Date.self, forKey: FlexKey("Created")))
             ?? (try? c.decode(Date.self, forKey: FlexKey("created")))
+        func intv(_ ks: [String]) -> Int? {
+            for k in ks { if let v = try? c.decode(Int.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        func boolv(_ ks: [String]) -> Bool? {
+            for k in ks { if let v = try? c.decode(Bool.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        self.containerCount = intv(["Containers", "containers", "containerCount"])
+        self.inUse = boolv(["inUse", "in_use", "used"])
     }
 }
 
