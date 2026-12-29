@@ -72,7 +72,7 @@ struct Endpoint {
     static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
     static func pendingUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/pending-updates", method: "GET", query: env(e)) }
     static func updateContainer(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/update", method: "POST", query: env(e)) }
-    static func updateAll(_ e: String) -> Endpoint { .init(path: "/api/containers/update", method: "POST", query: env(e)) }
+    static func updateAll(_ e: String) -> Endpoint { .init(path: "/api/containers/batch-update", method: "POST", query: env(e)) }
 
     static func logsWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(seg(id))/logs" }
     static func execWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(seg(id))/terminal" }
@@ -418,12 +418,20 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
 
     func updateContainer(id: String) async throws {
         if isDemo { return }
-        try await send(.updateContainer(environmentID, id))
+        // repullImage ensures the newer image is actually pulled before the
+        // container is recreated (otherwise it just recreates the same image).
+        let body = try JSONSerialization.data(withJSONObject: ["repullImage": true, "startAfterUpdate": true])
+        try await send(.updateContainer(environmentID, id), body: body)
     }
 
     func updateAllContainers() async throws {
         if isDemo { return }
-        try await send(.updateAll(environmentID))
+        // Dockhand's batch-update recreates a specific set of containers with
+        // their latest images; target the ones flagged with pending updates.
+        let ids = Array(try await pendingUpdates().ids)
+        guard !ids.isEmpty else { return }
+        let body = try JSONSerialization.data(withJSONObject: ["containerIds": ids])
+        try await send(.updateAll(environmentID), body: body)
     }
 
     // MARK: Logs / Terminal
