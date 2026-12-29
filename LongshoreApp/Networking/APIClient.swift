@@ -70,6 +70,7 @@ struct Endpoint {
     static func dashboardMetrics(_ e: String) -> Endpoint { .init(path: "/api/dashboard/metrics/\(seg(e))", method: "GET") }
 
     static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
+    static func pendingUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/pending-updates", method: "GET", query: env(e)) }
     static func updateContainer(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/update", method: "POST", query: env(e)) }
     static func updateAll(_ e: String) -> Endpoint { .init(path: "/api/containers/update", method: "POST", query: env(e)) }
 
@@ -251,7 +252,41 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
 
     func containers() async throws -> [DockerContainer] {
         if isDemo { return SampleData.containers(for: environmentID) }
-        return try decode([DockerContainer].self, from: await send(.containers(environmentID)))
+        var list = try decode([DockerContainer].self, from: await send(.containers(environmentID)))
+        // Dockhand records image-update status in a separate endpoint rather
+        // than on each container object, so merge it onto the list here.
+        if let pending = try? await pendingUpdates() {
+            for i in list.indices {
+                let nameHit = list[i].names.contains { pending.names.contains(Self.stripSlash($0)) }
+                if pending.ids.contains(list[i].id) || nameHit {
+                    list[i].updateAvailable = true
+                }
+            }
+        }
+        return list
+    }
+
+    private struct PendingUpdates { let ids: Set<String>; let names: Set<String> }
+
+    private func pendingUpdates() async throws -> PendingUpdates {
+        struct Resp: Decodable {
+            struct Entry: Decodable {
+                let containerId: String?
+                let containerName: String?
+                let hasImageUpdate: Bool?
+            }
+            let pendingUpdates: [Entry]?
+        }
+        let resp = try decode(Resp.self, from: await send(.pendingUpdates(environmentID)))
+        let flagged = (resp.pendingUpdates ?? []).filter { $0.hasImageUpdate == true }
+        return PendingUpdates(
+            ids: Set(flagged.compactMap { $0.containerId }),
+            names: Set(flagged.compactMap { $0.containerName.map(Self.stripSlash) })
+        )
+    }
+
+    private static func stripSlash(_ s: String) -> String {
+        s.hasPrefix("/") ? String(s.dropFirst()) : s
     }
 
     func stats(for id: String) async throws -> ContainerStats {
