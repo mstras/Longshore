@@ -164,7 +164,10 @@ final class ContainersModel {
 
 struct ContainersView: View {
     @Environment(AppState.self) private var appState
+    var isEmbeddedInSplit = false
+
     @State private var model = ContainersModel()
+    @State private var isSearchPresented = false
     @State private var showingCreate = false
     @State private var confirmUpdateAll = false
     @State private var containerToRemove: DockerContainer?
@@ -173,91 +176,119 @@ struct ContainersView: View {
     @State private var quickTerminalTarget: DockerContainer?
 
     var body: some View {
-        NavigationStack {
-            ZStack(alignment: .bottomTrailing) {
-                contentList
-                floatingAddButton
+        @Bindable var state = appState
+        if isEmbeddedInSplit {
+            containerCore
+        } else {
+            NavigationStack {
+                containerCore
+                    .navigationDestination(item: $state.selectedContainer) { target in
+                        ContainerDetailView(container: target)
+                    }
+                    .navigationDestination(item: $quickLogsTarget) { target in
+                        ContainerLogsView(container: target)
+                    }
+                    .navigationDestination(item: $quickTerminalTarget) { target in
+                        ContainerTerminalView(container: target)
+                    }
             }
-            .background(ScreenBackground())
-            .navigationTitle("Containers")
-            .searchable(text: $model.searchText, prompt: "Search containers, images, stacks")
-            .toolbar {
+        }
+    }
+
+    private var containerCore: some View {
+        ZStack(alignment: .bottomTrailing) {
+            contentList
+            floatingAddButton
+        }
+        .background(ScreenBackground())
+        .navigationTitle("Containers")
+        .searchable(
+            text: $model.searchText,
+            isPresented: $isSearchPresented,
+            prompt: "Search containers, images, stacks"
+        )
+        .toolbar {
+            if !isEmbeddedInSplit {
                 ToolbarItem(placement: .topBarLeading) {
                     EnvironmentMenu()
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: Theme.Spacing.md) {
-                        if appState.capabilities.contains(.containerUpdates) {
-                            Button {
-                                Task { await checkUpdates() }
-                            } label: {
-                                if model.isCheckingUpdates {
-                                    ProgressView()
-                                } else {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                }
-                            }
-                            .disabled(model.isCheckingUpdates)
-                            .accessibilityLabel("Check for image updates")
-                        }
-
-                        Menu {
-                            Picker("Sort by", selection: $model.sortOrder) {
-                                ForEach(availableSortOrders) { order in
-                                    Text(order.label).tag(order)
-                                }
-                            }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                HStack(spacing: Theme.Spacing.md) {
+                    if appState.capabilities.contains(.containerUpdates) {
+                        Button {
+                            Task { await checkUpdates() }
                         } label: {
-                            Image(systemName: "arrow.up.arrow.down")
+                            if model.isCheckingUpdates {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
                         }
-                        .accessibilityLabel("Sort containers")
+                        .disabled(model.isCheckingUpdates)
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("Check for image updates")
                     }
+
+                    Menu {
+                        Picker("Sort by", selection: $model.sortOrder) {
+                            ForEach(availableSortOrders) { order in
+                                Text(order.label).tag(order)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("Sort containers")
                 }
             }
-            .sheet(isPresented: $showingCreate) {
-                CreateContainerView { Task { await reload() } }
-            }
-            .sheet(item: $duplicateTarget) { target in
-                CreateContainerView(basedOn: target) { Task { await reload() } }
-            }
-            .navigationDestination(item: $quickLogsTarget) { target in
-                ContainerLogsView(container: target)
-            }
-            .navigationDestination(item: $quickTerminalTarget) { target in
-                ContainerTerminalView(container: target)
-            }
-            .confirmationDialog(
-                "Update \(model.updatesAvailableCount) container\(model.updatesAvailableCount == 1 ? "" : "s")?",
-                isPresented: $confirmUpdateAll,
-                titleVisibility: .visible
-            ) {
-                Button("Pull & Recreate All") { Task { await runUpdateAll() } }
-            } message: {
-                Text("Affected containers will briefly restart while new images are applied.")
-            }
-            .confirmationDialog(
-                "Remove \(containerToRemove?.displayName ?? "container")?",
-                isPresented: Binding(
-                    get: { containerToRemove != nil },
-                    set: { if !$0 { containerToRemove = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                if let target = containerToRemove {
-                    Button("Remove Container", role: .destructive) {
-                        Task { await act(.remove, target) }
-                    }
+        }
+        .sheet(isPresented: $showingCreate) {
+            CreateContainerView { Task { await reload() } }
+        }
+        .sheet(item: $duplicateTarget) { target in
+            CreateContainerView(basedOn: target) { Task { await reload() } }
+        }
+        .confirmationDialog(
+            "Update \(model.updatesAvailableCount) container\(model.updatesAvailableCount == 1 ? "" : "s")?",
+            isPresented: $confirmUpdateAll,
+            titleVisibility: .visible
+        ) {
+            Button("Pull & Recreate All") { Task { await runUpdateAll() } }
+        } message: {
+            Text("Affected containers will briefly restart while new images are applied.")
+        }
+        .confirmationDialog(
+            "Remove \(containerToRemove?.displayName ?? "container")?",
+            isPresented: Binding(
+                get: { containerToRemove != nil },
+                set: { if !$0 { containerToRemove = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = containerToRemove {
+                Button("Remove Container", role: .destructive) {
+                    Task { await act(.remove, target) }
                 }
             }
-            .toast($model.statusMessage)
-            .refreshable { await reload() }
-            .task {
-                applyRequestedFilter()
-                await reload()
-            }
-            .onChange(of: appState.requestedContainerFilter) { _, _ in
-                applyRequestedFilter()
-            }
+        }
+        .toast($model.statusMessage)
+        .refreshable { await reload() }
+        .task {
+            applyRequestedFilter()
+            await reload()
+        }
+        .onChange(of: appState.requestedContainerFilter) { _, _ in
+            applyRequestedFilter()
+        }
+        .onChange(of: appState.refreshTrigger) { _, _ in
+            guard appState.selectedTab == .containers else { return }
+            Task { await reload() }
+        }
+        .onChange(of: appState.searchFocusTrigger) { _, _ in
+            guard appState.selectedTab == .containers else { return }
+            isSearchPresented = true
         }
     }
 
@@ -302,21 +333,24 @@ struct ContainersView: View {
                 .listRowSeparator(.hidden)
             } else {
                 ForEach(model.filtered) { container in
-                    ZStack {
-                        NavigationLink {
-                            ContainerDetailView(container: container)
-                        } label: {
-                            EmptyView()
-                        }
-                        .opacity(0)
-
-                        Card(padding: 14) {
+                    let isSelected = isEmbeddedInSplit && appState.selectedContainer?.id == container.id
+                    Button {
+                        if isEmbeddedInSplit { Haptics.selection() }
+                        appState.selectedContainer = container
+                    } label: {
+                        Card(
+                            padding: 14,
+                            background: isSelected ? Theme.Color.accentSoft : Theme.Color.surface,
+                            border: isSelected ? Theme.Color.accentBorder : Theme.Color.border
+                        ) {
                             CompactContainerRow(
                                 container: container,
                                 cpuPercent: model.perContainerCPU[container.id]
                             )
                         }
                     }
+                    .buttonStyle(.plain)
+                    .pointerHover()
                     .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -351,13 +385,27 @@ struct ContainersView: View {
                     }
                     .contextMenu {
                         if appState.capabilities.contains(.logs) {
-                            Button { quickLogsTarget = container } label: {
+                            Button {
+                                if isEmbeddedInSplit {
+                                    appState.selectedContainer = container
+                                    appState.pendingContainerRoute = .logs
+                                } else {
+                                    quickLogsTarget = container
+                                }
+                            } label: {
                                 Label("View Logs", systemImage: "doc.plaintext")
                             }
                         }
                         if container.state.isRunning {
                             if appState.capabilities.contains(.exec) {
-                                Button { quickTerminalTarget = container } label: {
+                                Button {
+                                    if isEmbeddedInSplit {
+                                        appState.selectedContainer = container
+                                        appState.pendingContainerRoute = .terminal
+                                    } else {
+                                        quickTerminalTarget = container
+                                    }
+                                } label: {
                                     Label("Open Terminal", systemImage: "terminal")
                                 }
                             }
@@ -460,6 +508,7 @@ struct ContainersView: View {
             )
         }
         .buttonStyle(ScalePressButtonStyle())
+        .pointerHover()
         .disabled(model.isCheckingUpdates)
     }
 
@@ -517,6 +566,7 @@ struct ContainersView: View {
                 .shadow(color: Theme.Color.accent.opacity(0.42), radius: 14, y: 6)
         }
         .buttonStyle(ScalePressButtonStyle())
+        .hoverEffect(.lift)
         .padding(.trailing, 20)
         .padding(.bottom, 16)
         .accessibilityLabel("Create new container")
@@ -539,6 +589,10 @@ struct ContainersView: View {
     private func reload() async {
         guard let client = appState.client else { return }
         await model.load(client)
+        if let selected = appState.selectedContainer,
+           let refreshed = model.containers.first(where: { $0.id == selected.id }) {
+            appState.selectedContainer = refreshed
+        }
     }
 
     private func checkUpdates() async {

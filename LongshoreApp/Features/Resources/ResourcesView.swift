@@ -4,13 +4,17 @@ import SwiftUI
 
 struct VolumesView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var volumes: [DockerVolume] = []
     @State private var searchText = ""
+    @State private var isSearchPresented = false
     @State private var error: String?
     @State private var toastMessage: String?
     @State private var isLoading = false
     @State private var confirmPrune = false
     @State private var volumeToDelete: DockerVolume?
+
+    private var isRegularWidth: Bool { horizontalSizeClass == .regular }
 
     private var filtered: [DockerVolume] {
         guard !searchText.isEmpty else { return volumes }
@@ -21,65 +25,20 @@ struct VolumesView: View {
     }
 
     var body: some View {
-        List {
-            if let error {
-                ErrorBanner(message: error) { Task { await reload() } }
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-
-            if filtered.isEmpty && !isLoading {
-                EmptyStateView(
-                    title: volumes.isEmpty ? "No Volumes" : "No Matches",
-                    message: volumes.isEmpty ? "No Docker volumes found." : "Try a different search.",
-                    systemImage: "externaldrive"
-                )
-                .frame(minHeight: 240)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+        Group {
+            if isRegularWidth {
+                regularGrid
             } else {
-                ForEach(filtered) { volume in
-                    Card(padding: 14) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Image(systemName: "externaldrive.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.Color.accent)
-                                Text(volume.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                                Spacer()
-                                if let driver = volume.driver {
-                                    Pill(text: driver, tint: Theme.Color.stopped)
-                                }
-                            }
-                            if let mount = volume.mountpoint {
-                                Text(mount)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                    }
-                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            volumeToDelete = volume
-                        } label: { Label("Delete", systemImage: "trash") }
-                    }
-                }
+                compactList
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .background(ScreenBackground())
         .navigationTitle("Volumes")
-        .searchable(text: $searchText, prompt: "Search volumes")
+        .searchable(
+            text: $searchText,
+            isPresented: $isSearchPresented,
+            prompt: "Search volumes"
+        )
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if !volumes.isEmpty {
@@ -88,6 +47,7 @@ struct VolumesView: View {
                     } label: {
                         Image(systemName: "trash.slash")
                     }
+                    .hoverEffect(.highlight)
                     .accessibilityLabel("Prune unused volumes")
                 }
             }
@@ -110,6 +70,115 @@ struct VolumesView: View {
         .overlay { if isLoading && volumes.isEmpty { ProgressView() } }
         .refreshable { await reload() }
         .task { await reload() }
+        .onChange(of: appState.refreshTrigger) { _, _ in
+            guard appState.selectedTab == .volumes else { return }
+            Task { await reload() }
+        }
+        .onChange(of: appState.searchFocusTrigger) { _, _ in
+            guard appState.selectedTab == .volumes else { return }
+            isSearchPresented = true
+        }
+    }
+
+    private var regularGrid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                if let error {
+                    ErrorBanner(message: error) { Task { await reload() } }
+                }
+                if filtered.isEmpty && !isLoading {
+                    EmptyStateView(
+                        title: volumes.isEmpty ? "No Volumes" : "No Matches",
+                        message: volumes.isEmpty ? "No Docker volumes found." : "Try a different search.",
+                        systemImage: "externaldrive"
+                    )
+                    .frame(minHeight: 280)
+                } else {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 320), spacing: Theme.Spacing.md)],
+                        spacing: Theme.Spacing.md
+                    ) {
+                        ForEach(filtered) { volume in
+                            volumeCard(volume)
+                                .pointerHover()
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        volumeToDelete = volume
+                                    } label: {
+                                        Label("Delete Volume", systemImage: "trash")
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.Layout.horizontalPadding(for: horizontalSizeClass))
+            .padding(.vertical, Theme.Spacing.md)
+            .readableWidth(Theme.Layout.dashboardMaxWidth)
+        }
+    }
+
+    private var compactList: some View {
+        List {
+            if let error {
+                ErrorBanner(message: error) { Task { await reload() } }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            if filtered.isEmpty && !isLoading {
+                EmptyStateView(
+                    title: volumes.isEmpty ? "No Volumes" : "No Matches",
+                    message: volumes.isEmpty ? "No Docker volumes found." : "Try a different search.",
+                    systemImage: "externaldrive"
+                )
+                .frame(minHeight: 240)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(filtered) { volume in
+                    volumeCard(volume)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                volumeToDelete = volume
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func volumeCard(_ volume: DockerVolume) -> some View {
+        Card(padding: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Image(systemName: "externaldrive.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.Color.accent)
+                    Text(volume.name)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer()
+                    if let driver = volume.driver {
+                        Pill(text: driver, tint: Theme.Color.stopped)
+                    }
+                }
+                if let mount = volume.mountpoint {
+                    Text(mount)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+        }
     }
 
     private func reload() async {
@@ -154,12 +223,16 @@ struct VolumesView: View {
 
 struct NetworksView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var networks: [DockerNetwork] = []
     @State private var searchText = ""
+    @State private var isSearchPresented = false
     @State private var error: String?
     @State private var toastMessage: String?
     @State private var isLoading = false
     @State private var networkToDelete: DockerNetwork?
+
+    private var isRegularWidth: Bool { horizontalSizeClass == .regular }
 
     private var filtered: [DockerNetwork] {
         guard !searchText.isEmpty else { return networks }
@@ -170,6 +243,84 @@ struct NetworksView: View {
     }
 
     var body: some View {
+        Group {
+            if isRegularWidth {
+                regularGrid
+            } else {
+                compactList
+            }
+        }
+        .background(ScreenBackground())
+        .navigationTitle("Networks")
+        .searchable(
+            text: $searchText,
+            isPresented: $isSearchPresented,
+            prompt: "Search networks"
+        )
+        .confirmationDialog(
+            "Delete network \(networkToDelete?.name ?? "")?",
+            isPresented: Binding(get: { networkToDelete != nil }, set: { if !$0 { networkToDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let net = networkToDelete {
+                Button("Delete Network", role: .destructive) { Task { await remove(net) } }
+            }
+        }
+        .toast($toastMessage)
+        .overlay { if isLoading && networks.isEmpty { ProgressView() } }
+        .refreshable { await reload() }
+        .task { await reload() }
+        .onChange(of: appState.refreshTrigger) { _, _ in
+            guard appState.selectedTab == .networks else { return }
+            Task { await reload() }
+        }
+        .onChange(of: appState.searchFocusTrigger) { _, _ in
+            guard appState.selectedTab == .networks else { return }
+            isSearchPresented = true
+        }
+    }
+
+    private var regularGrid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                if let error {
+                    ErrorBanner(message: error) { Task { await reload() } }
+                }
+                if filtered.isEmpty && !isLoading {
+                    EmptyStateView(
+                        title: networks.isEmpty ? "No Networks" : "No Matches",
+                        message: networks.isEmpty ? "No Docker networks found." : "Try a different search.",
+                        systemImage: "network"
+                    )
+                    .frame(minHeight: 280)
+                } else {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 320), spacing: Theme.Spacing.md)],
+                        spacing: Theme.Spacing.md
+                    ) {
+                        ForEach(filtered) { network in
+                            networkCard(network)
+                                .pointerHover()
+                                .contextMenu {
+                                    if !network.isBuiltIn {
+                                        Button(role: .destructive) {
+                                            networkToDelete = network
+                                        } label: {
+                                            Label("Delete Network", systemImage: "trash")
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.Layout.horizontalPadding(for: horizontalSizeClass))
+            .padding(.vertical, Theme.Spacing.md)
+            .readableWidth(Theme.Layout.dashboardMaxWidth)
+        }
+    }
+
+    private var compactList: some View {
         List {
             if let error {
                 ErrorBanner(message: error) { Task { await reload() } }
@@ -189,66 +340,54 @@ struct NetworksView: View {
                 .listRowSeparator(.hidden)
             } else {
                 ForEach(filtered) { network in
-                    Card(padding: 14) {
-                        HStack(spacing: Theme.Spacing.md) {
-                            Image(systemName: "network")
-                                .font(.body)
-                                .foregroundStyle(Theme.Color.indigo)
-                                .frame(width: 34, height: 34)
-                                .background(Theme.Color.indigo.opacity(0.14))
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(network.name)
-                                    .font(.subheadline.weight(.semibold))
-                                HStack(spacing: 6) {
-                                    Text("\(network.driver ?? "—") · \(network.scope ?? "—")")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    if let subnet = network.subnet {
-                                        Text(subnet)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                }
-                            }
-                            Spacer()
-                            if network.isBuiltIn {
-                                Pill(text: "System", tint: Theme.Color.stopped)
+                    networkCard(network)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .swipeActions(edge: .trailing) {
+                            if !network.isBuiltIn {
+                                Button(role: .destructive) {
+                                    networkToDelete = network
+                                } label: { Label("Delete", systemImage: "trash") }
                             }
                         }
-                    }
-                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .swipeActions(edge: .trailing) {
-                        if !network.isBuiltIn {
-                            Button(role: .destructive) {
-                                networkToDelete = network
-                            } label: { Label("Delete", systemImage: "trash") }
-                        }
-                    }
                 }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(ScreenBackground())
-        .navigationTitle("Networks")
-        .searchable(text: $searchText, prompt: "Search networks")
-        .confirmationDialog(
-            "Delete network \(networkToDelete?.name ?? "")?",
-            isPresented: Binding(get: { networkToDelete != nil }, set: { if !$0 { networkToDelete = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let net = networkToDelete {
-                Button("Delete Network", role: .destructive) { Task { await remove(net) } }
+    }
+
+    private func networkCard(_ network: DockerNetwork) -> some View {
+        Card(padding: 14) {
+            HStack(spacing: Theme.Spacing.md) {
+                Image(systemName: "network")
+                    .font(.body)
+                    .foregroundStyle(Theme.Color.indigo)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.Color.indigo.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(network.name)
+                        .font(.subheadline.weight(.semibold))
+                    HStack(spacing: 6) {
+                        Text("\(network.driver ?? "—") · \(network.scope ?? "—")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let subnet = network.subnet {
+                            Text(subnet)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                Spacer()
+                if network.isBuiltIn {
+                    Pill(text: "System", tint: Theme.Color.stopped)
+                }
             }
         }
-        .toast($toastMessage)
-        .overlay { if isLoading && networks.isEmpty { ProgressView() } }
-        .refreshable { await reload() }
-        .task { await reload() }
     }
 
     private func reload() async {

@@ -3,6 +3,7 @@ import UIKit
 
 struct ContainerLogsView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let container: DockerContainer
 
     @State private var stream: LogStream?
@@ -11,6 +12,11 @@ struct ContainerLogsView: View {
     @State private var autoScroll = true
     @State private var wrapLines = true
     @State private var toastMessage: String?
+    @FocusState private var searchFocused: Bool
+
+    private var hPad: CGFloat {
+        Theme.Layout.horizontalPadding(for: horizontalSizeClass)
+    }
 
     private var filteredLines: [LogLine] {
         guard let stream else { return [] }
@@ -39,7 +45,7 @@ struct ContainerLogsView: View {
 
             if let stream, let error = stream.errorMessage {
                 ErrorBanner(message: error) { stream.start() }
-                    .padding(.horizontal, Theme.Spacing.lg)
+                    .padding(.horizontal, hPad)
             }
         }
         .padding(.bottom, Theme.Spacing.md)
@@ -96,6 +102,12 @@ struct ContainerLogsView: View {
             self.stream = s
             s.start()
         }
+        .onChange(of: appState.searchFocusTrigger) { _, _ in
+            searchFocused = true
+        }
+        .onChange(of: appState.refreshTrigger) { _, _ in
+            stream?.start()
+        }
         .onDisappear { stream?.stop() }
     }
 
@@ -131,7 +143,7 @@ struct ContainerLogsView: View {
                     }
                 }
             }
-            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.horizontal, hPad)
             .padding(.top, Theme.Spacing.xs)
         }
     }
@@ -145,6 +157,7 @@ struct ContainerLogsView: View {
                 .font(.caption.monospaced())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .focused($searchFocused)
             if !searchText.isEmpty {
                 Button { searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -162,7 +175,7 @@ struct ContainerLogsView: View {
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .stroke(Theme.Color.border, lineWidth: 1)
         )
-        .padding(.horizontal, Theme.Spacing.lg)
+        .padding(.horizontal, hPad)
     }
 
     private var consoleView: some View {
@@ -194,7 +207,7 @@ struct ContainerLogsView: View {
                 RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                     .stroke(Theme.Color.border, lineWidth: 1)
             )
-            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.horizontal, hPad)
             .onChange(of: stream?.lines.count ?? 0) { _, _ in
                 if autoScroll, let last = filteredLines.last {
                     withAnimation(.easeOut(duration: 0.15)) {

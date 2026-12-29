@@ -49,7 +49,10 @@ final class DashboardModel {
 
 struct DashboardView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var model = DashboardModel()
+
+    private var isRegularWidth: Bool { horizontalSizeClass == .regular }
 
     var body: some View {
         NavigationStack {
@@ -61,7 +64,9 @@ struct DashboardView: View {
                         ErrorBanner(message: error) { Task { await reload() } }
                     }
 
-                    if let usage = model.usage, usage.memTotalBytes > 0 || usage.cpuPercent > 0 {
+                    if isRegularWidth {
+                        regularTopGrid
+                    } else if let usage = model.usage, usage.memTotalBytes > 0 || usage.cpuPercent > 0 {
                         usageCard(usage)
                     }
 
@@ -75,18 +80,21 @@ struct DashboardView: View {
                         recentSection
                     }
 
-                    if let info = model.info, info.dockerVersion != nil || info.memTotalBytes > 0 {
+                    if !isRegularWidth, let info = model.info, info.dockerVersion != nil || info.memTotalBytes > 0 {
                         systemCard(info)
                     }
                 }
-                .padding(.horizontal, Theme.Spacing.lg)
+                .padding(.horizontal, Theme.Layout.horizontalPadding(for: horizontalSizeClass))
                 .padding(.bottom, Theme.Spacing.xl)
+                .readableWidth(Theme.Layout.dashboardMaxWidth)
             }
             .background(ScreenBackground())
             .navigationTitle(appState.activeServerTitle)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    EnvironmentMenu()
+                if !isRegularWidth {
+                    ToolbarItem(placement: .topBarLeading) {
+                        EnvironmentMenu()
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: Theme.Spacing.md) {
@@ -97,16 +105,41 @@ struct DashboardView: View {
                             Image(systemName: "server.rack")
                                 .foregroundStyle(.secondary)
                         }
+                        .hoverEffect(.highlight)
                     }
                 }
             }
             .refreshable { await reload() }
             .task { await reload() }
+            .onChange(of: appState.refreshTrigger) { _, _ in
+                guard appState.selectedTab == .overview else { return }
+                Task { await reload() }
+            }
             .overlay {
                 if model.isLoading && model.containers.isEmpty && model.errorMessage == nil {
                     ProgressView()
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var regularTopGrid: some View {
+        let hasUsage = model.usage.map { $0.memTotalBytes > 0 || $0.cpuPercent > 0 } ?? false
+        let hasInfo = model.info.map { $0.dockerVersion != nil || $0.memTotalBytes > 0 } ?? false
+
+        if hasUsage && hasInfo, let usage = model.usage, let info = model.info {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 340), spacing: Theme.Spacing.lg)],
+                spacing: Theme.Spacing.lg
+            ) {
+                usageCard(usage)
+                systemCard(info)
+            }
+        } else if let usage = model.usage, hasUsage {
+            usageCard(usage)
+        } else if let info = model.info, hasInfo {
+            systemCard(info)
         }
     }
 
@@ -139,7 +172,8 @@ struct DashboardView: View {
                     label: "CPU",
                     value: Format.percent(cpu),
                     subtitle: "\(cores) core\(cores == 1 ? "" : "s")",
-                    tint: Theme.Color.accent
+                    tint: Theme.Color.accent,
+                    size: isRegularWidth ? 120 : 104
                 )
                 Spacer(minLength: 0)
                 UsageRing(
@@ -147,7 +181,8 @@ struct DashboardView: View {
                     label: "Memory",
                     value: Format.percent(usage.memFraction),
                     subtitle: memSubtitle,
-                    tint: Theme.Color.indigo
+                    tint: Theme.Color.indigo,
+                    size: isRegularWidth ? 120 : 104
                 )
                 Spacer(minLength: 0)
             }
@@ -168,6 +203,7 @@ struct DashboardView: View {
                            systemImage: "play.fill", tint: Theme.Color.running)
             }
             .buttonStyle(ScalePressButtonStyle())
+            .pointerHover()
 
             Button {
                 Haptics.selection()
@@ -177,6 +213,7 @@ struct DashboardView: View {
                            systemImage: "stop.fill", tint: Theme.Color.stopped)
             }
             .buttonStyle(ScalePressButtonStyle())
+            .pointerHover()
 
             Button {
                 Haptics.selection()
@@ -186,6 +223,7 @@ struct DashboardView: View {
                            systemImage: "opticaldisc", tint: Theme.Color.indigo)
             }
             .buttonStyle(ScalePressButtonStyle())
+            .pointerHover()
 
             if appState.capabilities.contains(.stacksRead) {
                 Button {
@@ -196,6 +234,7 @@ struct DashboardView: View {
                                systemImage: "square.stack.3d.up", tint: Theme.Color.accent)
                 }
                 .buttonStyle(ScalePressButtonStyle())
+                .pointerHover()
             }
         }
     }
@@ -226,6 +265,7 @@ struct DashboardView: View {
             }
         }
         .buttonStyle(ScalePressButtonStyle())
+        .pointerHover()
     }
 
     private var recentSection: some View {
@@ -238,24 +278,48 @@ struct DashboardView: View {
                 .foregroundStyle(Theme.Color.accent)
             }
 
-            Card(padding: 0) {
-                VStack(spacing: 0) {
-                    let items = Array(model.recentContainers.prefix(5))
-                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, container in
-                        NavigationLink {
-                            ContainerDetailView(container: container)
+            if isRegularWidth {
+                let items = Array(model.recentContainers.prefix(6))
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 320), spacing: Theme.Spacing.md)],
+                    spacing: Theme.Spacing.md
+                ) {
+                    ForEach(items) { container in
+                        Button {
+                            appState.selectedContainer = container
+                            appState.selectedTab = .containers
                         } label: {
-                            CompactContainerRow(
-                                container: container,
-                                cpuPercent: model.usage?.perContainerCPU[container.id]
-                            )
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
+                            Card(padding: 14) {
+                                CompactContainerRow(
+                                    container: container,
+                                    cpuPercent: model.usage?.perContainerCPU[container.id]
+                                )
+                            }
                         }
                         .buttonStyle(.plain)
+                        .pointerHover()
+                    }
+                }
+            } else {
+                Card(padding: 0) {
+                    VStack(spacing: 0) {
+                        let items = Array(model.recentContainers.prefix(5))
+                        ForEach(Array(items.enumerated()), id: \.element.id) { idx, container in
+                            NavigationLink {
+                                ContainerDetailView(container: container)
+                            } label: {
+                                CompactContainerRow(
+                                    container: container,
+                                    cpuPercent: model.usage?.perContainerCPU[container.id]
+                                )
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                            }
+                            .buttonStyle(.plain)
 
-                        if idx < items.count - 1 {
-                            HairlineDivider(inset: 14)
+                            if idx < items.count - 1 {
+                                HairlineDivider(inset: 14)
+                            }
                         }
                     }
                 }

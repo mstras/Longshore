@@ -110,6 +110,7 @@ final class ContainerDetailModel {
 struct ContainerDetailView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage("longshore.pollInterval") private var pollInterval: Double = 2.0
 
     @State private var model: ContainerDetailModel
@@ -121,6 +122,7 @@ struct ContainerDetailView: View {
     @State private var navigateToTerminal = false
 
     private var container: DockerContainer { model.container }
+    private var isRegularWidth: Bool { horizontalSizeClass == .regular }
 
     init(container: DockerContainer) {
         _model = State(initialValue: ContainerDetailModel(container: container))
@@ -150,17 +152,28 @@ struct ContainerDetailView: View {
                 }
 
                 if let inspect = model.inspect {
-                    if !inspect.mounts.isEmpty { mountsSection(inspect.mounts) }
-                    if !inspect.networks.isEmpty { networksSection(inspect.networks) }
+                    if isRegularWidth && !inspect.mounts.isEmpty && !inspect.networks.isEmpty {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 300), spacing: Theme.Spacing.lg)],
+                            spacing: Theme.Spacing.lg
+                        ) {
+                            mountsSection(inspect.mounts)
+                            networksSection(inspect.networks)
+                        }
+                    } else {
+                        if !inspect.mounts.isEmpty { mountsSection(inspect.mounts) }
+                        if !inspect.networks.isEmpty { networksSection(inspect.networks) }
+                    }
                     if !inspect.env.isEmpty { envSection(inspect.env) }
                 }
 
                 detailsSection
                 secondaryActionsSection
             }
-            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.horizontal, Theme.Layout.horizontalPadding(for: horizontalSizeClass))
             .padding(.top, Theme.Spacing.xs)
             .padding(.bottom, Theme.Spacing.xl)
+            .readableWidth(Theme.Layout.readableMaxWidth)
         }
         .background(ScreenBackground())
         .navigationTitle(container.displayName)
@@ -182,6 +195,14 @@ struct ContainerDetailView: View {
                 model.startPolling(client, intervalSeconds: pollInterval)
             }
             await model.loadInspect(client)
+            consumePendingRoute()
+        }
+        .onChange(of: appState.pendingContainerRoute) { _, _ in
+            consumePendingRoute()
+        }
+        .onChange(of: appState.refreshTrigger) { _, _ in
+            guard appState.selectedTab == .containers, let client = appState.client else { return }
+            Task { await model.loadInspect(client) }
         }
         .onChange(of: container.state) { _, newState in
             guard let client = appState.client else { return }
@@ -261,6 +282,7 @@ struct ContainerDetailView: View {
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
         }
         .buttonStyle(ScalePressButtonStyle())
+        .pointerHover(cornerRadius: Theme.Radius.md)
         .disabled(model.isBusy)
     }
 
@@ -403,6 +425,7 @@ struct ContainerDetailView: View {
                             .padding(.vertical, 13)
                         }
                         .buttonStyle(.plain)
+                        .pointerHover(cornerRadius: Theme.Radius.md)
 
                         if idx < ports.count - 1 {
                             HairlineDivider(inset: 15)
@@ -602,11 +625,27 @@ struct ContainerDetailView: View {
                 set: { if !$0 { confirmingAction = nil } })
     }
 
+    private func consumePendingRoute() {
+        guard let route = appState.pendingContainerRoute else { return }
+        appState.pendingContainerRoute = nil
+        switch route {
+        case .logs:     navigateToLogs = true
+        case .terminal: navigateToTerminal = true
+        }
+    }
+
     private func run(_ action: ContainerAction) async {
         guard let client = appState.client else { return }
         let ok = await model.perform(action, client: client)
         confirmingAction = nil
-        if ok && action == .remove { dismiss() }
+        if ok && action == .remove {
+            if appState.selectedContainer?.id == container.id {
+                appState.selectedContainer = nil
+            }
+            if horizontalSizeClass == .compact {
+                dismiss()
+            }
+        }
     }
 
     private func runUpdate() async {

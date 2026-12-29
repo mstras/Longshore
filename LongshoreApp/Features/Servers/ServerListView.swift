@@ -65,6 +65,7 @@ struct ServerListView: View {
                             }
                         }
                     }
+                    .pointerHover(cornerRadius: Theme.Radius.sm)
                     .swipeActions {
                         Button(role: .destructive) {
                             appState.deleteServer(server.id)
