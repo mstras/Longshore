@@ -7,7 +7,7 @@ struct EnvironmentMenu: View {
 
     var body: some View {
         if !appState.environments.isEmpty {
-            if appState.environments.count > 1 {
+            if appState.capabilities.contains(.multiHost) && appState.environments.count > 1 {
                 Menu {
                     Section("Docker Hosts") {
                         ForEach(appState.environments) { env in

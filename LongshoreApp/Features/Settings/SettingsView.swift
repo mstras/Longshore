@@ -30,8 +30,8 @@ struct MoreView: View {
                     } label: { Label("Networks", systemImage: "network") }
                 }
 
-                if !appState.environments.isEmpty {
-                    Section("Hosts (Hawser)") {
+                if appState.capabilities.contains(.multiHost) && !appState.environments.isEmpty {
+                    Section(appState.selectedServer?.backendKind == .portainer ? "Hosts (Portainer)" : "Hosts (Hawser)") {
                         NavigationLink {
                             EnvironmentsView()
                         } label: {
@@ -46,17 +46,19 @@ struct MoreView: View {
                     }
                 }
 
-                Section("Maintenance") {
-                    Button(role: .destructive) {
-                        confirmSystemPrune = true
-                    } label: {
-                        HStack {
-                            Label("Prune Unused System Data", systemImage: "sparkles.rectangle.stack")
-                            Spacer()
-                            if isPruning { ProgressView().controlSize(.small) }
+                if appState.capabilities.contains(.systemPrune) {
+                    Section("Maintenance") {
+                        Button(role: .destructive) {
+                            confirmSystemPrune = true
+                        } label: {
+                            HStack {
+                                Label("Prune Unused System Data", systemImage: "sparkles.rectangle.stack")
+                                Spacer()
+                                if isPruning { ProgressView().controlSize(.small) }
+                            }
                         }
+                        .disabled(isPruning)
                     }
-                    .disabled(isPruning)
                 }
 
                 Section("Appearance") {
@@ -136,7 +138,9 @@ struct EnvironmentsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                Text("Docker hosts on this Dockhand instance")
+                Text(appState.selectedServer?.backendKind == .portainer
+                     ? "Docker endpoints on this Portainer instance"
+                     : "Docker hosts on this Dockhand instance")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 4)
@@ -151,7 +155,9 @@ struct EnvironmentsView: View {
                     .buttonStyle(ScalePressButtonStyle())
                 }
 
-                Text("Hosts are added in Dockhand via Hawser agents.")
+                Text(appState.selectedServer?.backendKind == .portainer
+                     ? "Endpoints are managed inside Portainer."
+                     : "Hosts are added in Dockhand via Hawser agents.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.top, Theme.Spacing.xs)
@@ -269,7 +275,7 @@ struct AboutView: View {
                     }
                     Text("Longshore for iOS")
                         .font(.title3.weight(.bold))
-                    Text("A native SwiftUI client for Dockhand Docker management.")
+                    Text("A native SwiftUI client for Dockhand, Portainer, and Docker Engine.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -279,13 +285,13 @@ struct AboutView: View {
             }
             Section {
                 InfoRow(label: "Version", value: appVersion, monospaced: true)
-                InfoRow(label: "Built for Dockhand", value: "v1.0.58+", monospaced: true)
+                InfoRow(label: "Backends", value: "Dockhand · Portainer · Docker")
                 Link(destination: URL(string: "https://dockhand.pro")!) {
                     InfoRow(label: "Dockhand", value: "dockhand.pro")
                 }
             }
             Section {
-                Text("This is an independent, third-party client and is not affiliated with the Dockhand project.")
+                Text("This is an independent, third-party client and is not affiliated with Dockhand, Portainer, or Docker.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

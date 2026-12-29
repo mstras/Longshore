@@ -1,27 +1,5 @@
 import Foundation
 
-// MARK: - Errors
-
-enum APIError: LocalizedError {
-    case invalidURL
-    case notAuthenticated
-    case rateLimited
-    case http(Int, String?)
-    case decoding(String)
-    case transport(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidURL:            return "The server URL is invalid."
-        case .notAuthenticated:      return "Authentication failed. Check your username/password or API token."
-        case .rateLimited:           return "Too many login attempts. Wait a minute and try again."
-        case .http(let code, let m): return "Server returned \(code).\(m.map { " \($0)" } ?? "")"
-        case .decoding(let m):       return "Couldn't read the server response. \(m)"
-        case .transport(let m):      return m
-        }
-    }
-}
-
 // MARK: - Endpoints
 //
 // Aligned to the Dockhand REST API (verified against Dockhand v1.0.58+).
@@ -95,28 +73,11 @@ struct Endpoint {
     static func execWebSocketPath(_ e: String, _ id: String) -> String { "/api/containers/\(seg(id))/terminal" }
 }
 
-// MARK: - Serialized re-auth coordinator
-
-/// Prevents concurrent 401 responses from triggering a login stampede against
-/// `/api/auth/login` (which would hit Dockhand's login rate limiter).
-private actor ReauthGate {
-    private var inflight: Task<Void, Error>?
-
-    func run(_ login: @escaping @Sendable () async throws -> Void) async throws {
-        if let existing = inflight {
-            return try await existing.value
-        }
-        let task = Task { try await login() }
-        inflight = task
-        defer { inflight = nil }
-        try await task.value
-    }
-}
-
 // MARK: - API Client
 
-final class APIClient: @unchecked Sendable {
+final class APIClient: ContainerBackend, @unchecked Sendable {
     let server: Server
+    let capabilities: BackendCapabilities = .dockhand
     private let session: URLSession
     /// Secret for API-token or credential auth. Uses `secretOverride` when
     /// testing an unsaved server so Keychain is never mutated prematurely.
@@ -405,44 +366,6 @@ final class APIClient: @unchecked Sendable {
         try await send(.updateStackCompose(environmentID, name), body: payload)
     }
 
-    // MARK: Live host usage (bounded concurrency)
-
-    /// Aggregates CPU% and memory from per-container stats with bounded
-    /// concurrency (at most 6 in-flight requests) so large hosts don't stall.
-    func hostUsage(running: [String]) async throws -> HostUsage {
-        if isDemo {
-            return SampleData.hostUsage(for: environmentID)
-        }
-        var cpu = 0.0, memUsed = 0.0, memTotal = 0.0
-        var perCPU: [String: Double] = [:]
-        let maxConcurrent = 6
-
-        await withTaskGroup(of: (String, ContainerStats?).self) { group in
-            var index = 0
-            let initial = min(maxConcurrent, running.count)
-            while index < initial {
-                let id = running[index]
-                index += 1
-                group.addTask { (id, try? await self.stats(for: id)) }
-            }
-
-            for await (id, stats) in group {
-                if let stats {
-                    cpu += stats.cpuPercent
-                    memUsed += stats.memUsageBytes
-                    memTotal = max(memTotal, stats.memLimitBytes)
-                    perCPU[id] = stats.cpuPercent
-                }
-                if index < running.count {
-                    let nextID = running[index]
-                    index += 1
-                    group.addTask { (nextID, try? await self.stats(for: nextID)) }
-                }
-            }
-        }
-        return HostUsage(cpuPercent: cpu, memUsedBytes: memUsed, memTotalBytes: memTotal, perContainerCPU: perCPU)
-    }
-
     // MARK: Updates
 
     func checkForUpdates() async throws {
@@ -489,73 +412,5 @@ final class APIClient: @unchecked Sendable {
         let deleted = (obj["ImagesDeleted"] ?? obj["VolumesDeleted"] ?? obj["deleted"]) as? [Any]
         let count = deleted?.count ?? (obj["count"] as? Int ?? 0)
         return PruneSummary(reclaimedBytes: bytes, removedCount: count)
-    }
-}
-
-// MARK: - TLS handling (certificate pinning, with opt-in blanket bypass)
-
-enum NetworkSession {
-    static func make(_ config: URLSessionConfiguration, server: Server) -> URLSession {
-        if server.pinnedCertificatePEM.isEmpty && !server.allowInsecureTLS {
-            return URLSession(configuration: config)
-        }
-        let delegate = PinningTLSDelegate(pinnedPEM: server.pinnedCertificatePEM,
-                                          allowInsecure: server.allowInsecureTLS)
-        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-    }
-}
-
-final class PinningTLSDelegate: NSObject, URLSessionDelegate {
-    private let pinned: [SecCertificate]
-    private let allowInsecure: Bool
-
-    init(pinnedPEM: String, allowInsecure: Bool) {
-        self.pinned = PinningTLSDelegate.certificates(fromPEM: pinnedPEM)
-        self.allowInsecure = allowInsecure
-    }
-
-    func urlSession(_ session: URLSession,
-                    didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust else {
-            completionHandler(.performDefaultHandling, nil)
-            return
-        }
-
-        if !pinned.isEmpty {
-            SecTrustSetAnchorCertificates(trust, pinned as CFArray)
-            SecTrustSetAnchorCertificatesOnly(trust, true)
-            if SecTrustEvaluateWithError(trust, nil) {
-                completionHandler(.useCredential, URLCredential(trust: trust))
-            } else {
-                completionHandler(.cancelAuthenticationChallenge, nil)
-            }
-            return
-        }
-
-        if allowInsecure {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-            return
-        }
-        completionHandler(.performDefaultHandling, nil)
-    }
-
-    private static func certificates(fromPEM pem: String) -> [SecCertificate] {
-        guard !pem.isEmpty else { return [] }
-        var certs: [SecCertificate] = []
-        var rest = Substring(pem)
-        let begin = "-----BEGIN CERTIFICATE-----"
-        let end = "-----END CERTIFICATE-----"
-        while let s = rest.range(of: begin), let e = rest.range(of: end), s.upperBound <= e.lowerBound {
-            let b64 = rest[s.upperBound..<e.lowerBound]
-                .components(separatedBy: .whitespacesAndNewlines).joined()
-            if let der = Data(base64Encoded: b64),
-               let cert = SecCertificateCreateWithData(nil, der as CFData) {
-                certs.append(cert)
-            }
-            rest = rest[e.upperBound...]
-        }
-        return certs
     }
 }

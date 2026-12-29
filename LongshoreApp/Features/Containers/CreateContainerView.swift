@@ -8,7 +8,7 @@ final class CreateContainerModel {
     var isLoadingTemplate = false
     var errorMessage: String?
 
-    func create(_ client: APIClient) async -> Bool {
+    func create(_ client: any ContainerBackend) async -> Bool {
         isSubmitting = true
         errorMessage = nil
         defer { isSubmitting = false }
@@ -23,7 +23,7 @@ final class CreateContainerModel {
         }
     }
 
-    func prefill(from base: DockerContainer, client: APIClient?) async {
+    func prefill(from base: DockerContainer, client: (any ContainerBackend)?) async {
         guard spec.image.isEmpty else { return }
         spec.image = base.image
         spec.name = base.displayName + "-copy"

@@ -10,7 +10,7 @@ final class StacksModel {
     var statusMessage: String?
     var searchText = ""
 
-    func load(_ client: APIClient) async {
+    func load(_ client: any ContainerBackend) async {
         isLoading = true
         errorMessage = nil
         do { stacks = try await client.stacks() }
@@ -18,7 +18,7 @@ final class StacksModel {
         isLoading = false
     }
 
-    func toggle(_ stack: ComposeStack, client: APIClient) async {
+    func toggle(_ stack: ComposeStack, client: any ContainerBackend) async {
         busyStackID = stack.id
         defer { busyStackID = nil }
         let start = !stack.state.isRunning
@@ -33,7 +33,7 @@ final class StacksModel {
         }
     }
 
-    func restart(_ stack: ComposeStack, client: APIClient) async {
+    func restart(_ stack: ComposeStack, client: any ContainerBackend) async {
         busyStackID = stack.id
         defer { busyStackID = nil }
         do {
@@ -67,11 +67,28 @@ struct StacksView: View {
                         .listRowSeparator(.hidden)
                 }
 
+                if appState.capabilities.contains(.stacksRead)
+                    && !appState.capabilities.contains(.stacksWrite)
+                    && !model.stacks.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle")
+                            .foregroundStyle(.secondary)
+                        Text("Read-only — grouped from Compose project labels on this Docker host. Start/stop isn't available for a raw Docker Engine.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+
                 if model.filtered.isEmpty && !model.isLoading {
                     EmptyStateView(
                         title: model.stacks.isEmpty ? "No Stacks" : "No Matches",
                         message: model.stacks.isEmpty
-                            ? "No Compose stacks found on this environment."
+                            ? (appState.capabilities.contains(.stacksWrite)
+                                ? "No Compose stacks found on this environment."
+                                : "No containers with Compose project labels were found on this Docker host.")
                             : "No stacks match \"\(model.searchText)\".",
                         systemImage: "square.stack.3d.up"
                     )
@@ -94,10 +111,12 @@ struct StacksView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .swipeActions(edge: .trailing) {
-                            Button {
-                                Task { await restart(stack) }
-                            } label: { Label("Restart", systemImage: "arrow.clockwise") }
-                            .tint(Theme.Color.paused)
+                            if appState.capabilities.contains(.stacksWrite) {
+                                Button {
+                                    Task { await restart(stack) }
+                                } label: { Label("Restart", systemImage: "arrow.clockwise") }
+                                .tint(Theme.Color.paused)
+                            }
                         }
                     }
                 }
@@ -147,24 +166,28 @@ struct StacksView: View {
 
                 Spacer()
 
-                Button {
-                    Haptics.impact(.light)
-                    Task { await toggle(stack) }
-                } label: {
-                    if model.busyStackID == stack.id {
-                        ProgressView().controlSize(.small)
-                            .frame(width: 34, height: 34)
-                    } else {
-                        Image(systemName: stack.state.isRunning ? "stop.fill" : "play.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(stack.state.isRunning ? Theme.Color.error : Theme.Color.running)
-                            .frame(width: 34, height: 34)
-                            .background((stack.state.isRunning ? Theme.Color.error : Theme.Color.running).opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                if appState.capabilities.contains(.stacksWrite) {
+                    Button {
+                        Haptics.impact(.light)
+                        Task { await toggle(stack) }
+                    } label: {
+                        if model.busyStackID == stack.id {
+                            ProgressView().controlSize(.small)
+                                .frame(width: 34, height: 34)
+                        } else {
+                            Image(systemName: stack.state.isRunning ? "stop.fill" : "play.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(stack.state.isRunning ? Theme.Color.error : Theme.Color.running)
+                                .frame(width: 34, height: 34)
+                                .background((stack.state.isRunning ? Theme.Color.error : Theme.Color.running).opacity(0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
                     }
+                    .buttonStyle(ScalePressButtonStyle())
+                    .disabled(model.busyStackID != nil)
+                } else {
+                    Pill(text: "Read-only", tint: Theme.Color.stopped)
                 }
-                .buttonStyle(ScalePressButtonStyle())
-                .disabled(model.busyStackID != nil)
             }
         }
     }

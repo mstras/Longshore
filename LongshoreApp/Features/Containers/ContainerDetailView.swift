@@ -20,7 +20,7 @@ final class ContainerDetailModel {
         self.container = container
     }
 
-    func startPolling(_ client: APIClient, intervalSeconds: Double) {
+    func startPolling(_ client: any ContainerBackend, intervalSeconds: Double) {
         stopPolling()
         let id = container.id
         pollTask = Task {
@@ -42,13 +42,13 @@ final class ContainerDetailModel {
         pollTask = nil
     }
 
-    func loadInspect(_ client: APIClient) async {
+    func loadInspect(_ client: any ContainerBackend) async {
         isLoadingInspect = true
         defer { isLoadingInspect = false }
         inspect = try? await client.inspectContainer(id: container.id)
     }
 
-    func perform(_ action: ContainerAction, client: APIClient) async -> Bool {
+    func perform(_ action: ContainerAction, client: any ContainerBackend) async -> Bool {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -67,7 +67,7 @@ final class ContainerDetailModel {
         }
     }
 
-    func update(client: APIClient) async {
+    func update(client: any ContainerBackend) async {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -83,7 +83,7 @@ final class ContainerDetailModel {
         }
     }
 
-    private func refreshContainer(client: APIClient, fallbackAction: ContainerAction?) async {
+    private func refreshContainer(client: any ContainerBackend, fallbackAction: ContainerAction?) async {
         if client.isDemo, let action = fallbackAction {
             switch action {
             case .start, .unpause, .restart:
@@ -135,7 +135,7 @@ struct ContainerDetailView: View {
                     ErrorBanner(message: error)
                 }
 
-                if container.updateAvailable {
+                if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
                     updateCTA
                 }
 
@@ -349,10 +349,18 @@ struct ContainerDetailView: View {
                     }
                 }
 
-                IconActionButton(label: "Shell", systemImage: "terminal", isDisabled: !container.state.isRunning) {
+                IconActionButton(
+                    label: "Shell",
+                    systemImage: "terminal",
+                    isDisabled: !container.state.isRunning || !appState.capabilities.contains(.exec)
+                ) {
                     navigateToTerminal = true
                 }
-                IconActionButton(label: "Logs", systemImage: "doc.plaintext") {
+                IconActionButton(
+                    label: "Logs",
+                    systemImage: "doc.plaintext",
+                    isDisabled: !appState.capabilities.contains(.logs)
+                ) {
                     navigateToLogs = true
                 }
             }

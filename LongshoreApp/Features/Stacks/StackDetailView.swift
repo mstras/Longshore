@@ -16,7 +16,7 @@ final class StackDetailModel {
         self.stack = stack
     }
 
-    func load(client: APIClient) async {
+    func load(client: any ContainerBackend) async {
         isLoading = true
         errorMessage = nil
         async let conts = client.containers()
@@ -31,7 +31,7 @@ final class StackDetailModel {
         isLoading = false
     }
 
-    func setRunning(_ running: Bool, client: APIClient) async {
+    func setRunning(_ running: Bool, client: any ContainerBackend) async {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -47,7 +47,7 @@ final class StackDetailModel {
         }
     }
 
-    func restart(client: APIClient) async {
+    func restart(client: any ContainerBackend) async {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -62,7 +62,7 @@ final class StackDetailModel {
         }
     }
 
-    func update(client: APIClient) async {
+    func update(client: any ContainerBackend) async {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -77,7 +77,7 @@ final class StackDetailModel {
         }
     }
 
-    func saveCompose(client: APIClient) async -> Bool {
+    func saveCompose(client: any ContainerBackend) async -> Bool {
         isSavingYAML = true
         errorMessage = nil
         defer { isSavingYAML = false }
@@ -112,7 +112,9 @@ struct StackDetailView: View {
                     ErrorBanner(message: error)
                 }
 
-                actionBar
+                if canWrite {
+                    actionBar
+                }
                 servicesSection
                 composeSection
             }
@@ -135,11 +137,19 @@ struct StackDetailView: View {
         }
     }
 
+    private var canWrite: Bool {
+        appState.capabilities.contains(.stacksWrite)
+    }
+
+    private var canUpdate: Bool {
+        appState.capabilities.contains(.stackUpdate)
+    }
+
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             SectionHeader(title: "Stack Actions")
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3),
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: canUpdate ? 3 : 2),
                 spacing: 8
             ) {
                 if stack.state.isRunning {
@@ -154,8 +164,10 @@ struct StackDetailView: View {
                 IconActionButton(label: "Restart", systemImage: "arrow.clockwise", isDisabled: model.isBusy) {
                     Task { await restart() }
                 }
-                IconActionButton(label: "Pull & Up", systemImage: "arrow.up.circle.fill", isDisabled: model.isBusy) {
-                    Task { await update() }
+                if canUpdate {
+                    IconActionButton(label: "Pull & Up", systemImage: "arrow.up.circle.fill", isDisabled: model.isBusy) {
+                        Task { await update() }
+                    }
                 }
             }
         }
@@ -214,7 +226,7 @@ struct StackDetailView: View {
                         .foregroundStyle(Theme.Color.accent)
                         .disabled(model.isSavingYAML)
                     }
-                } else if !model.composeYAML.isEmpty {
+                } else if canWrite && !model.composeYAML.isEmpty {
                     Button("Edit") {
                         Haptics.selection()
                         isEditingYAML = true
@@ -224,7 +236,13 @@ struct StackDetailView: View {
                 }
             }
 
-            if isEditingYAML {
+            if !canWrite && model.composeYAML.isEmpty {
+                Card {
+                    Text("This stack is grouped read-only from container Compose labels. Compose files cannot be viewed or edited directly over the Docker Engine API.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if isEditingYAML {
                 TextEditor(text: $model.composeYAML)
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(Color(white: 0.9))

@@ -1,25 +1,96 @@
 import SwiftUI
 
-// MARK: - Server (a configured Dockhand instance)
+// MARK: - Server (a configured Docker management backend)
 
-enum AuthMethod: String, Codable, CaseIterable, Identifiable {
-    case apiToken
-    case credentials
+enum BackendKind: String, Codable, CaseIterable, Identifiable, Hashable {
+    case dockhand
+    case portainer
+    case dockerEngine
+
     var id: String { rawValue }
+
     var label: String {
         switch self {
-        case .apiToken:    return "API Token"
-        case .credentials: return "Username & Password"
+        case .dockhand:     return "Dockhand"
+        case .portainer:    return "Portainer"
+        case .dockerEngine: return "Docker Engine"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .dockhand:     return "Dockhand"
+        case .portainer:    return "Portainer"
+        case .dockerEngine: return "Docker"
+        }
+    }
+
+    var defaultURLPlaceholder: String {
+        switch self {
+        case .dockhand:     return "https://host:3000"
+        case .portainer:    return "https://host:9443"
+        case .dockerEngine: return "http://host:2375"
+        }
+    }
+
+    var supportedAuthMethods: [AuthMethod] {
+        switch self {
+        case .dockhand:     return [.apiToken, .credentials]
+        case .portainer:    return [.apiToken, .credentials]
+        case .dockerEngine: return [.none, .clientCertificate]
+        }
+    }
+
+    var defaultAuthMethod: AuthMethod {
+        switch self {
+        case .dockhand, .portainer: return .apiToken
+        case .dockerEngine:         return .none
+        }
+    }
+
+    /// SF Symbol used to mark the backend in lists and switchers.
+    var symbol: String {
+        switch self {
+        case .dockhand:     return "shippingbox.fill"
+        case .portainer:    return "cube.transparent.fill"
+        case .dockerEngine: return "cube.fill"
+        }
+    }
+
+    /// Accent tint for the backend badge — orange for the native app,
+    /// distinct muted hues for the two external backends.
+    var tint: Color {
+        switch self {
+        case .dockhand:     return Color(light: 0xB4701B, dark: 0xEAA53C)
+        case .portainer:    return Color(light: 0x1C7FB8, dark: 0x4FB8E8)
+        case .dockerEngine: return Color(light: 0x475569, dark: 0x94A3B8)
         }
     }
 }
 
-/// Non-secret metadata about a configured Dockhand server.
-/// The actual token / password is stored separately in the Keychain.
+enum AuthMethod: String, Codable, CaseIterable, Identifiable {
+    case apiToken
+    case credentials
+    case none
+    case clientCertificate
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .apiToken:          return "API Token"
+        case .credentials:       return "Username & Password"
+        case .none:              return "None"
+        case .clientCertificate: return "Client TLS Cert (mTLS)"
+        }
+    }
+}
+
+/// Non-secret metadata about a configured server.
+/// The actual token / password / mTLS client identity is stored separately in the Keychain.
 struct Server: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var name: String
     var urlString: String
+    var backendKind: BackendKind = .dockhand
     var authMethod: AuthMethod = .apiToken
     var username: String = ""
     /// Allow self-signed / internal TLS certs (common on homelab setups).
@@ -28,8 +99,48 @@ struct Server: Identifiable, Codable, Hashable {
     /// Optional PEM certificate (leaf or CA) to pin. When set, TLS is validated
     /// strictly against this cert only — a safe way to trust a self-signed server.
     var pinnedCertificatePEM: String = ""
-    /// Selected environment id within Dockhand (multi-host). Empty = default/local.
+    /// Selected environment / endpoint id (multi-host). Empty = default/local.
     var selectedEnvironmentID: String = ""
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, urlString, backendKind, authMethod, username
+        case allowInsecureTLS, pinnedCertificatePEM, selectedEnvironmentID
+    }
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        urlString: String,
+        backendKind: BackendKind = .dockhand,
+        authMethod: AuthMethod = .apiToken,
+        username: String = "",
+        allowInsecureTLS: Bool = false,
+        pinnedCertificatePEM: String = "",
+        selectedEnvironmentID: String = ""
+    ) {
+        self.id = id
+        self.name = name
+        self.urlString = urlString
+        self.backendKind = backendKind
+        self.authMethod = authMethod
+        self.username = username
+        self.allowInsecureTLS = allowInsecureTLS
+        self.pinnedCertificatePEM = pinnedCertificatePEM
+        self.selectedEnvironmentID = selectedEnvironmentID
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try c.decode(String.self, forKey: .name)
+        self.urlString = try c.decode(String.self, forKey: .urlString)
+        self.backendKind = try c.decodeIfPresent(BackendKind.self, forKey: .backendKind) ?? .dockhand
+        self.authMethod = try c.decodeIfPresent(AuthMethod.self, forKey: .authMethod) ?? .apiToken
+        self.username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        self.allowInsecureTLS = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureTLS) ?? false
+        self.pinnedCertificatePEM = try c.decodeIfPresent(String.self, forKey: .pinnedCertificatePEM) ?? ""
+        self.selectedEnvironmentID = try c.decodeIfPresent(String.self, forKey: .selectedEnvironmentID) ?? ""
+    }
 
     /// Trims whitespace and trailing slashes, ensuring a valid http/https URL.
     static func normalizedURLString(_ raw: String) -> String {
@@ -237,7 +348,21 @@ extension DockerContainer {
             ?? (try? c.decode(Date.self, forKey: AnyKey("created")))
         self.ports = (try? c.decode([PortMapping].self, forKey: AnyKey("Ports")))
             ?? (try? c.decode([PortMapping].self, forKey: AnyKey("ports")))
-        self.stackName = str(["stack", "stackName", "project"])
+        if let topStack = str(["stack", "stackName", "project"]), !topStack.isEmpty {
+            self.stackName = topStack
+        } else if let labels = try? c.decode([String: String].self, forKey: AnyKey("Labels")) {
+            let compose = labels["com.docker.compose.project"]
+            let swarm = labels["com.docker.stack.namespace"]
+            if let compose, !compose.isEmpty {
+                self.stackName = compose
+            } else if let swarm, !swarm.isEmpty {
+                self.stackName = swarm
+            } else {
+                self.stackName = nil
+            }
+        } else {
+            self.stackName = nil
+        }
         if let b = try? c.decode(Bool.self, forKey: AnyKey("updateAvailable")) {
             self.updateAvailable = b
         } else if let b = try? c.decode(Bool.self, forKey: AnyKey("hasUpdate")) {
@@ -619,6 +744,49 @@ struct DockerVolume: Identifiable, Codable, Hashable {
     }
 }
 
+// Shared tolerant coding key — lets a decoder read either Docker-native
+// capitalised keys (Dockhand proxy / Portainer / Docker Engine) or Dockhand's
+// own lower-cased shape, the same way DockerContainer already does.
+fileprivate struct FlexKey: CodingKey {
+    var stringValue: String; var intValue: Int? { nil }
+    init(_ s: String) { stringValue = s }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}
+
+extension DockerImage {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks { if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        func dbl(_ ks: [String]) -> Double? {
+            for k in ks { if let v = try? c.decode(Double.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        self.id = str(["Id", "id", "ID"]) ?? ""
+        self.repoTags = (try? c.decode([String].self, forKey: FlexKey("RepoTags")))
+            ?? (try? c.decode([String].self, forKey: FlexKey("repoTags")))
+        self.sizeBytes = dbl(["Size", "sizeBytes", "size"]) ?? 0
+        self.created = (try? c.decode(Date.self, forKey: FlexKey("Created")))
+            ?? (try? c.decode(Date.self, forKey: FlexKey("created")))
+    }
+}
+
+extension DockerVolume {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks { if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        self.name = str(["Name", "name"]) ?? ""
+        self.driver = str(["Driver", "driver"])
+        self.mountpoint = str(["Mountpoint", "mountpoint"])
+    }
+}
+
 struct DockerNetwork: Identifiable, Codable, Hashable {
     var id: String
     var name: String
@@ -636,6 +804,34 @@ struct DockerNetwork: Identifiable, Codable, Hashable {
 
     var isBuiltIn: Bool {
         ["bridge", "host", "none"].contains(name)
+    }
+}
+
+extension DockerNetwork {
+    private struct IPAMBlock: Decodable {
+        struct ConfigEntry: Decodable {
+            let Subnet: String?
+        }
+        let Config: [ConfigEntry]?
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks { if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        self.id = str(["Id", "id", "ID"]) ?? ""
+        self.name = str(["Name", "name"]) ?? ""
+        self.driver = str(["Driver", "driver"])
+        self.scope = str(["Scope", "scope"])
+        if let direct = str(["Subnet", "subnet"]), !direct.isEmpty {
+            self.subnet = direct
+        } else {
+            let ipam = (try? c.decode(IPAMBlock.self, forKey: FlexKey("IPAM")))
+                ?? (try? c.decode(IPAMBlock.self, forKey: FlexKey("ipam")))
+            self.subnet = ipam?.Config?.compactMap(\.Subnet).first(where: { !$0.isEmpty })
+        }
     }
 }
 
@@ -661,6 +857,27 @@ struct ComposeStack: Identifiable, Codable, Hashable {
         case statusRaw = "status"
         case serviceCount = "serviceCount"
         case composeYAML = "compose"
+    }
+}
+
+extension ComposeStack {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks { if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        func intv(_ ks: [String]) -> Int? {
+            for k in ks { if let v = try? c.decode(Int.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        let nm = str(["name", "Name"]) ?? ""
+        self.name = nm
+        // Dockhand's stack objects key on name and omit a separate id.
+        self.id = str(["id", "Id", "ID"]) ?? nm
+        self.statusRaw = str(["status", "Status", "state", "State"])
+        self.serviceCount = intv(["serviceCount", "services", "ServiceCount"])
+        self.composeYAML = str(["compose", "Compose", "composeYAML"])
     }
 }
 

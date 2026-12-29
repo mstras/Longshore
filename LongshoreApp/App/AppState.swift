@@ -10,13 +10,15 @@ enum AppTab: Int, Hashable {
 }
 
 /// Central, observable app state. Owns the configured servers, the current
-/// selection, navigation shortcuts, and the live `APIClient`.
+/// selection, navigation shortcuts, and the live `ContainerBackend`.
 @MainActor
 @Observable
 final class AppState {
     var servers: [Server] = []
     var selectedServerID: UUID?
-    private(set) var client: APIClient?
+    private(set) var client: (any ContainerBackend)?
+
+    var capabilities: BackendCapabilities { client?.capabilities ?? .dockhand }
 
     var isDemoMode = false
     var selectedTab: AppTab = .overview
@@ -62,33 +64,69 @@ final class AppState {
         selectedTab = .containers
     }
 
+    // MARK: Backend factory
+
+    static func makeBackend(
+        for server: Server,
+        demo: Bool = false,
+        secretOverride: String? = nil,
+        clientIdentityDataOverride: Data? = nil
+    ) -> any ContainerBackend {
+        switch server.backendKind {
+        case .dockhand:
+            return APIClient(server: server, demo: demo, secretOverride: secretOverride)
+        case .portainer:
+            return PortainerBackend(server: server, demo: demo, secretOverride: secretOverride)
+        case .dockerEngine:
+            return DockerEngineBackend(
+                server: server,
+                demo: demo,
+                secretOverride: secretOverride,
+                clientIdentityDataOverride: clientIdentityDataOverride
+            )
+        }
+    }
+
     // MARK: Server management
 
-    func addServer(_ server: Server, secret: String) {
+    func addServer(_ server: Server, secret: String, clientIdentityData: Data? = nil) {
         var clean = server
         clean.urlString = Server.normalizedURLString(server.urlString)
         servers.append(clean)
         KeychainStore.setSecret(secret, for: clean.id)
+        if clean.authMethod == .clientCertificate {
+            KeychainStore.setClientIdentityData(clientIdentityData, for: clean.id)
+        } else {
+            KeychainStore.deleteClientIdentityData(for: clean.id)
+        }
         persist()
         select(clean.id)
     }
 
-    func updateServer(_ server: Server, secret: String?) {
+    func updateServer(_ server: Server, secret: String?, clientIdentityData: Data? = nil) {
         guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return }
         var clean = server
         clean.urlString = Server.normalizedURLString(server.urlString)
         servers[idx] = clean
         if let secret { KeychainStore.setSecret(secret, for: clean.id) }
+        if clean.authMethod == .clientCertificate {
+            if let clientIdentityData {
+                KeychainStore.setClientIdentityData(clientIdentityData, for: clean.id)
+            }
+        } else {
+            KeychainStore.deleteClientIdentityData(for: clean.id)
+        }
         persist()
         if selectedServerID == clean.id { rebuildClient() }
     }
 
     func deleteServer(_ id: UUID) {
         if let server = servers.first(where: { $0.id == id }) {
-            Task.detached { try? await APIClient(server: server).logout() }
+            Task.detached { try? await AppState.makeBackend(for: server).logout() }
             CookieCleaner.clear(for: server)
         }
         KeychainStore.deleteSecret(for: id)
+        KeychainStore.deleteClientIdentityData(for: id)
         servers.removeAll { $0.id == id }
         if selectedServerID == id { selectedServerID = servers.first?.id }
         persist()
@@ -157,9 +195,9 @@ final class AppState {
         if isDemoMode {
             var demoServer = SampleData.server
             demoServer.selectedEnvironmentID = demoEnvironmentID
-            client = APIClient(server: demoServer, demo: true)
+            client = Self.makeBackend(for: demoServer, demo: true)
         } else if let server = selectedServer {
-            client = APIClient(server: server)
+            client = Self.makeBackend(for: server)
         } else {
             client = nil
         }
