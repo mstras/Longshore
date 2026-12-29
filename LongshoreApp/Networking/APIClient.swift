@@ -31,7 +31,7 @@ struct Endpoint {
     static func environments() -> Endpoint { .init(path: "/api/environments", method: "GET") }
 
     static func systemInfo(_ e: String) -> Endpoint { .init(path: "/api/system/info", method: "GET", query: env(e)) }
-    static func systemPrune(_ e: String) -> Endpoint { .init(path: "/api/system/prune", method: "POST", query: env(e)) }
+    static func systemPrune(_ e: String) -> Endpoint { .init(path: "/api/system/prune", method: "DELETE", query: env(e)) }
 
     static func containers(_ e: String) -> Endpoint { .init(path: "/api/containers", method: "GET", query: env(e) + [.init(name: "all", value: "true")]) }
     static func containerStats(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/containers/\(seg(id))/stats", method: "GET", query: env(e)) }
@@ -47,11 +47,11 @@ struct Endpoint {
     static func images(_ e: String) -> Endpoint { .init(path: "/api/images", method: "GET", query: env(e)) }
     static func pullImage(_ e: String) -> Endpoint { .init(path: "/api/images/pull", method: "POST", query: env(e)) }
     static func removeImage(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/images/\(seg(id))", method: "DELETE", query: env(e)) }
-    static func pruneImages(_ e: String) -> Endpoint { .init(path: "/api/images/prune", method: "POST", query: env(e)) }
+    static func pruneImages(_ e: String) -> Endpoint { .init(path: "/api/images/prune", method: "DELETE", query: env(e)) }
 
     static func volumes(_ e: String) -> Endpoint { .init(path: "/api/volumes", method: "GET", query: env(e)) }
     static func removeVolume(_ e: String, _ name: String) -> Endpoint { .init(path: "/api/volumes/\(seg(name))", method: "DELETE", query: env(e)) }
-    static func pruneVolumes(_ e: String) -> Endpoint { .init(path: "/api/volumes/prune", method: "POST", query: env(e)) }
+    static func pruneVolumes(_ e: String) -> Endpoint { .init(path: "/api/volumes/prune", method: "DELETE", query: env(e)) }
 
     static func networks(_ e: String) -> Endpoint { .init(path: "/api/networks", method: "GET", query: env(e)) }
     static func removeNetwork(_ e: String, _ id: String) -> Endpoint { .init(path: "/api/networks/\(seg(id))", method: "DELETE", query: env(e)) }
