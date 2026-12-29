@@ -51,6 +51,7 @@ struct VolumesView: View {
                     .accessibilityLabel("Prune unused volumes")
                 }
             }
+            .plainToolbarChrome()
         }
         .confirmationDialog("Prune unused volumes?", isPresented: $confirmPrune, titleVisibility: .visible) {
             Button("Prune Unused", role: .destructive) { Task { await prune() } }

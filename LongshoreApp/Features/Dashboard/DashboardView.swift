@@ -99,6 +99,7 @@ struct DashboardView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         EnvironmentMenu()
                     }
+                    .plainToolbarChrome()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: Theme.Spacing.md) {
@@ -112,6 +113,7 @@ struct DashboardView: View {
                         .hoverEffect(.highlight)
                     }
                 }
+                .plainToolbarChrome()
             }
             .refreshable { await reload() }
             .task { await reload() }

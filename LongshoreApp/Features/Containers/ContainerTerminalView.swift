@@ -52,6 +52,7 @@ struct ContainerTerminalView: View {
                     Image(systemName: "terminal")
                 }
             }
+            .plainToolbarChrome()
         }
         .onAppear(perform: connect)
         .onChange(of: shell) { _, _ in restart() }

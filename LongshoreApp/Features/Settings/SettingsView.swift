@@ -292,18 +292,7 @@ struct AboutView: View {
         List {
             Section {
                 VStack(spacing: Theme.Spacing.md) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(Theme.Color.accentSoft)
-                            .frame(width: 72, height: 72)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .stroke(Theme.Color.accentBorder, lineWidth: 1)
-                            )
-                        Image(systemName: "shippingbox.fill")
-                            .font(.system(size: 32, weight: .semibold))
-                            .foregroundStyle(Theme.Color.accent)
-                    }
+                    AppBrandIcon(size: 72, cornerRadius: 16)
                     Text("Longshore for iOS")
                         .font(.title3.weight(.bold))
                     Text("A native SwiftUI client for Dockhand, Portainer, and Docker Engine.")
