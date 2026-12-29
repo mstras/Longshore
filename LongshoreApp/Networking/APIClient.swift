@@ -209,6 +209,10 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
             _ = try await send(.session(), allowReauth: false)
         case .credentials:
             try await loginWithCredentials()
+        case .none, .clientCertificate:
+            // Not offered for Dockhand (see BackendKind.supportedAuthMethods);
+            // mTLS and no-auth are Docker Engine concerns handled at transport level.
+            break
         }
     }
 
