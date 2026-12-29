@@ -744,6 +744,49 @@ struct DockerVolume: Identifiable, Codable, Hashable {
     }
 }
 
+// Shared tolerant coding key — lets a decoder read either Docker-native
+// capitalised keys (Dockhand proxy / Portainer / Docker Engine) or Dockhand's
+// own lower-cased shape, the same way DockerContainer already does.
+fileprivate struct FlexKey: CodingKey {
+    var stringValue: String; var intValue: Int? { nil }
+    init(_ s: String) { stringValue = s }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}
+
+extension DockerImage {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks { if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        func dbl(_ ks: [String]) -> Double? {
+            for k in ks { if let v = try? c.decode(Double.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        self.id = str(["Id", "id", "ID"]) ?? ""
+        self.repoTags = (try? c.decode([String].self, forKey: FlexKey("RepoTags")))
+            ?? (try? c.decode([String].self, forKey: FlexKey("repoTags")))
+        self.sizeBytes = dbl(["Size", "sizeBytes", "size"]) ?? 0
+        self.created = (try? c.decode(Date.self, forKey: FlexKey("Created")))
+            ?? (try? c.decode(Date.self, forKey: FlexKey("created")))
+    }
+}
+
+extension DockerVolume {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks { if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        self.name = str(["Name", "name"]) ?? ""
+        self.driver = str(["Driver", "driver"])
+        self.mountpoint = str(["Mountpoint", "mountpoint"])
+    }
+}
+
 struct DockerNetwork: Identifiable, Codable, Hashable {
     var id: String
     var name: String
@@ -773,24 +816,21 @@ extension DockerNetwork {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try c.decode(String.self, forKey: .id)
-        self.name = try c.decode(String.self, forKey: .name)
-        self.driver = try c.decodeIfPresent(String.self, forKey: .driver)
-        self.scope = try c.decodeIfPresent(String.self, forKey: .scope)
-        if let direct = try c.decodeIfPresent(String.self, forKey: .subnet), !direct.isEmpty {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks { if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        self.id = str(["Id", "id", "ID"]) ?? ""
+        self.name = str(["Name", "name"]) ?? ""
+        self.driver = str(["Driver", "driver"])
+        self.scope = str(["Scope", "scope"])
+        if let direct = str(["Subnet", "subnet"]), !direct.isEmpty {
             self.subnet = direct
         } else {
-            struct RawKey: CodingKey {
-                var stringValue: String; var intValue: Int? { nil }
-                init(_ s: String) { stringValue = s }
-                init?(stringValue: String) { self.stringValue = stringValue }
-                init?(intValue: Int) { nil }
-            }
-            let raw = try decoder.container(keyedBy: RawKey.self)
-            let ipam = try? raw.decodeIfPresent(IPAMBlock.self, forKey: RawKey("IPAM"))
-            let nested = ipam?.Config?.compactMap(\.Subnet).first(where: { !$0.isEmpty })
-            self.subnet = nested
+            let ipam = (try? c.decode(IPAMBlock.self, forKey: FlexKey("IPAM")))
+                ?? (try? c.decode(IPAMBlock.self, forKey: FlexKey("ipam")))
+            self.subnet = ipam?.Config?.compactMap(\.Subnet).first(where: { !$0.isEmpty })
         }
     }
 }
@@ -817,6 +857,27 @@ struct ComposeStack: Identifiable, Codable, Hashable {
         case statusRaw = "status"
         case serviceCount = "serviceCount"
         case composeYAML = "compose"
+    }
+}
+
+extension ComposeStack {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks { if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        func intv(_ ks: [String]) -> Int? {
+            for k in ks { if let v = try? c.decode(Int.self, forKey: FlexKey(k)) { return v } }
+            return nil
+        }
+        let nm = str(["name", "Name"]) ?? ""
+        self.name = nm
+        // Dockhand's stack objects key on name and omit a separate id.
+        self.id = str(["id", "Id", "ID"]) ?? nm
+        self.statusRaw = str(["status", "Status", "state", "State"])
+        self.serviceCount = intv(["serviceCount", "services", "ServiceCount"])
+        self.composeYAML = str(["compose", "Compose", "composeYAML"])
     }
 }
 
