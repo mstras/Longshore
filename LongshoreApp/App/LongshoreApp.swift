@@ -23,15 +23,6 @@ struct LongshoreApp: App {
                 .onAppear { Self.applyWindowStyle(appearance.uiStyle) }
                 .onChange(of: appearanceRaw) { _, _ in Self.applyWindowStyle(appearance.uiStyle) }
         }
-    }
-
-    private static func applyWindowStyle(_ style: UIUserInterfaceStyle) {
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows {
-                window.overrideUserInterfaceStyle = style
-            }
-        }
         .commands {
             CommandMenu("Navigate") {
                 Button("Overview") {
@@ -72,6 +63,15 @@ struct LongshoreApp: App {
                     appState.triggerSearchFocus()
                 }
                 .keyboardShortcut("f", modifiers: .command)
+            }
+        }
+    }
+
+    private static func applyWindowStyle(_ style: UIUserInterfaceStyle) {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.overrideUserInterfaceStyle = style
             }
         }
     }
