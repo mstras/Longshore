@@ -50,6 +50,15 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .light:  return .light
         }
     }
+    /// UIKit equivalent, for forcing the window's style so nav bars / large
+    /// titles follow the in-app appearance toggle (not just SwiftUI content).
+    var uiStyle: UIUserInterfaceStyle {
+        switch self {
+        case .system: return .unspecified
+        case .dark:   return .dark
+        case .light:  return .light
+        }
+    }
 }
 
 // MARK: - Haptics

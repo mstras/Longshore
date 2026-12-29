@@ -5,6 +5,7 @@ import SwiftUI
 final class DashboardModel {
     var info: SystemInfo?
     var containers: [DockerContainer] = []
+    var images: [DockerImage] = []
     var stacks: [ComposeStack] = []
     var usage: HostUsage?
     var isLoading = false
@@ -15,17 +16,20 @@ final class DashboardModel {
         errorMessage = nil
         async let infoResult = client.systemInfo()
         async let stacksResult = client.stacks()
+        async let imagesResult = client.images()
         do {
             let conts = try await client.containers()
             self.containers = conts
             self.info = try? await infoResult
             self.stacks = (try? await stacksResult) ?? []
+            self.images = (try? await imagesResult) ?? []
             let runningIDs = conts.filter { $0.state.isRunning }.map(\.id)
             self.usage = try? await client.hostUsage(running: runningIDs)
         } catch {
             errorMessage = error.localizedDescription
             _ = try? await infoResult
             _ = try? await stacksResult
+            _ = try? await imagesResult
         }
         isLoading = false
     }
@@ -219,7 +223,7 @@ struct DashboardView: View {
                 Haptics.selection()
                 appState.selectedTab = .images
             } label: {
-                MetricTile(title: "Images", value: "\(model.info?.imagesCount ?? 0)",
+                MetricTile(title: "Images", value: "\(model.images.count)",
                            systemImage: "opticaldisc", tint: Theme.Color.indigo)
             }
             .buttonStyle(ScalePressButtonStyle())
@@ -362,7 +366,7 @@ struct DashboardView: View {
             environmentName: appState.currentEnvironmentName,
             running: model.runningCount,
             stopped: model.stoppedCount,
-            images: model.info?.imagesCount ?? 0,
+            images: model.images.count,
             updatesAvailable: model.updatesAvailableCount,
             cpuFraction: cpuFrac,
             memFraction: memFrac,
