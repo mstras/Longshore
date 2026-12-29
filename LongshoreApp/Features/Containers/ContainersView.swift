@@ -280,6 +280,11 @@ struct ContainersView: View {
                     .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+            } else if appState.capabilities.contains(.containerUpdates) && !model.containers.isEmpty && model.filter != .stopped {
+                checkUpdatesBanner
+                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             }
 
             if model.filtered.isEmpty && !model.isLoading {
@@ -416,6 +421,46 @@ struct ContainersView: View {
             }
             .padding(.horizontal, 16)
         }
+    }
+
+    private var checkUpdatesBanner: some View {
+        Button {
+            Haptics.impact(.light)
+            Task { await checkUpdates() }
+        } label: {
+            HStack(spacing: Theme.Spacing.md) {
+                if model.isCheckingUpdates {
+                    ProgressView().controlSize(.small)
+                        .frame(width: 24)
+                } else {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.title3)
+                        .foregroundStyle(Theme.Color.accent)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.isCheckingUpdates ? "Checking for updates…" : "Check for Updates")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("Compare running containers against their registries.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !model.isCheckingUpdates {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(Theme.Spacing.md)
+            .background(Theme.Color.surface)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .stroke(Theme.Color.border, lineWidth: 1)
+            )
+        }
+        .buttonStyle(ScalePressButtonStyle())
+        .disabled(model.isCheckingUpdates)
     }
 
     private var updateAllBanner: some View {
