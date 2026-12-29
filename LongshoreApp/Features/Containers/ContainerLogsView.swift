@@ -271,7 +271,7 @@ private struct SelectableLogTextView: UIViewRepresentable {
         tv.textContainer.lineBreakMode = wrapLines ? .byCharWrapping : .byClipping
         tv.textContainer.widthTracksTextView = wrapLines
         if !wrapLines {
-            tv.textContainer.size = CGSize(width: 100_000, height: .greatestFiniteMagnitude)
+            tv.textContainer.size = CGSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude)
         }
         return tv
     }
@@ -284,9 +284,9 @@ private struct SelectableLogTextView: UIViewRepresentable {
             tv.textContainer.widthTracksTextView = wrapLines
             tv.textContainer.lineBreakMode = wrapLines ? .byCharWrapping : .byClipping
             if wrapLines {
-                tv.textContainer.size = CGSize(width: max(tv.bounds.width, 100), height: .greatestFiniteMagnitude)
+                tv.textContainer.size = CGSize(width: max(tv.bounds.width, 100), height: CGFloat.greatestFiniteMagnitude)
             } else {
-                tv.textContainer.size = CGSize(width: 100_000, height: .greatestFiniteMagnitude)
+                tv.textContainer.size = CGSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude)
             }
         }
 
