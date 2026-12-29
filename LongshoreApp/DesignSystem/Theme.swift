@@ -189,6 +189,106 @@ extension View {
     }
 }
 
+extension ToolbarContent {
+    /// Removes the outer Liquid Glass capsule background added around toolbar
+    /// items on iOS 26 so custom pills and icon clusters render flat without
+    /// nested pill-inside-pill chrome. No-op on iOS 17–18.
+    @ToolbarContentBuilder
+    func plainToolbarChrome() -> some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+// MARK: - App Brand Icon
+
+/// Displays the compiled primary app icon from the bundle so Settings / About
+/// and onboarding always stay in sync with `AppIcon.appiconset`.
+struct AppBrandIcon: View {
+    var size: CGFloat = 72
+    var cornerRadius: CGFloat = 16
+
+    private var iconImage: UIImage? {
+        if let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any],
+           let primary = icons["CFBundlePrimaryIcon"] as? [String: Any] {
+            if let files = primary["CFBundleIconFiles"] as? [String],
+               let name = files.last,
+               let image = UIImage(named: name) {
+                return image
+            }
+            if let iconName = primary["CFBundleIconName"] as? String,
+               let image = UIImage(named: iconName) {
+                return image
+            }
+        }
+        return UIImage(named: "AppIcon60x60") ?? UIImage(named: "AppIcon")
+    }
+
+    var body: some View {
+        Group {
+            if let image = iconImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+            } else {
+                ZStack {
+                    Theme.Color.accentSoft
+                    Image(systemName: "shippingbox.fill")
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(Theme.Color.accent)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(Theme.Color.borderStrong, lineWidth: 1)
+        )
+        .shadow(color: Theme.Color.cardShadow, radius: 10, x: 0, y: 4)
+    }
+}
+
+// MARK: - Indeterminate Progress Bar
+
+/// Smooth sliding linear progress bar for long-running operations where the
+/// backend does not report granular per-step percentages.
+struct IndeterminateProgressBar: View {
+    var tint: Color = Theme.Color.accent
+    var height: CGFloat = 5
+    @State private var animate = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let barWidth = max(geo.size.width * 0.36, 44)
+            let travel = max(0, geo.size.width - barWidth)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Theme.Color.track)
+                Capsule()
+                    .fill(tint)
+                    .frame(width: barWidth)
+                    .offset(x: animate ? travel : 0)
+            }
+        }
+        .frame(height: height)
+        .clipped()
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
+                animate = true
+            }
+        }
+    }
+}
+
 // MARK: - Ambient Screen Background
 
 struct ScreenBackground: View {

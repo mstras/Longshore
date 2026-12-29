@@ -149,6 +149,7 @@ struct StacksView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     EnvironmentMenu()
                 }
+                .plainToolbarChrome()
             }
         }
         .toast($model.statusMessage)

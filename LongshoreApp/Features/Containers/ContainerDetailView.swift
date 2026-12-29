@@ -12,6 +12,7 @@ final class ContainerDetailModel {
     var statusMessage: String?
     var errorMessage: String?
     var isBusy = false
+    var isUpdating = false
     var isLoadingInspect = false
 
     private var pollTask: Task<Void, Never>?
@@ -68,15 +69,23 @@ final class ContainerDetailModel {
     }
 
     func update(client: any ContainerBackend) async {
+        guard !isUpdating else { return }
         isBusy = true
+        isUpdating = true
         errorMessage = nil
-        defer { isBusy = false }
+        defer {
+            isBusy = false
+            isUpdating = false
+        }
         do {
             try await client.updateContainer(id: container.id)
-            Haptics.notify(.success)
-            container.updateAvailable = false
-            statusMessage = "Container updated."
+            try? await client.checkForUpdates()
             await refreshContainer(client: client, fallbackAction: nil)
+            if client.isDemo {
+                container.updateAvailable = false
+            }
+            Haptics.notify(.success)
+            statusMessage = "\(container.displayName) updated."
         } catch {
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
@@ -137,7 +146,9 @@ struct ContainerDetailView: View {
                     ErrorBanner(message: error)
                 }
 
-                if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
+                if model.isUpdating {
+                    updateProgressCard
+                } else if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
                     updateCTA
                 }
 
@@ -182,6 +193,7 @@ struct ContainerDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 StatusPill(text: container.state.label, color: container.state.color)
             }
+            .plainToolbarChrome()
         }
         .navigationDestination(isPresented: $navigateToLogs) {
             ContainerLogsView(container: container)
@@ -259,6 +271,31 @@ struct ContainerDetailView: View {
     }
 
     // MARK: Update CTA
+
+    private var updateProgressCard: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            HStack(spacing: Theme.Spacing.md) {
+                ProgressView().controlSize(.small)
+                    .tint(Theme.Color.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Updating \(container.displayName)…")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Pulling the latest image and recreating.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            IndeterminateProgressBar()
+        }
+        .padding(Theme.Spacing.md)
+        .background(Theme.Color.accentSoft)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .stroke(Theme.Color.accentBorder, lineWidth: 1)
+        )
+    }
 
     private var updateCTA: some View {
         Button {
@@ -651,5 +688,8 @@ struct ContainerDetailView: View {
     private func runUpdate() async {
         guard let client = appState.client else { return }
         await model.update(client: client)
+        if appState.selectedContainer?.id == model.container.id {
+            appState.selectedContainer = model.container
+        }
     }
 }

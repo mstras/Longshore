@@ -131,6 +131,7 @@ struct StackDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 StatusPill(text: stack.state.label, color: stack.state.color)
             }
+            .plainToolbarChrome()
         }
         .toast($model.statusMessage)
         .task {

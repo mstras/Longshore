@@ -37,6 +37,10 @@ struct ContainerLogsView: View {
         filteredLines.map(\.text).joined(separator: "\n")
     }
 
+    private var fullBufferText: String {
+        (stream?.lines ?? []).map(\.text).joined(separator: "\n")
+    }
+
     var body: some View {
         VStack(spacing: Theme.Spacing.sm) {
             filterChipsBar
@@ -64,6 +68,16 @@ struct ContainerLogsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: Theme.Spacing.sm) {
                     liveBadge
+                    Button {
+                        UIPasteboard.general.string = exportText
+                        Haptics.notify(.success)
+                        toastMessage = "Copied \(filteredLines.count) lines"
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .disabled(filteredLines.isEmpty)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("Copy all visible logs")
                     Menu {
                         Button {
                             stream?.isPaused.toggle()
@@ -79,7 +93,17 @@ struct ContainerLogsView: View {
                             Haptics.notify(.success)
                             toastMessage = "Copied \(filteredLines.count) lines"
                         } label: {
-                            Label("Copy Filtered Logs", systemImage: "doc.on.doc")
+                            Label("Copy All Visible Logs", systemImage: "doc.on.doc")
+                        }
+                        .disabled(filteredLines.isEmpty)
+                        if let total = stream?.lines.count, total != filteredLines.count {
+                            Button {
+                                UIPasteboard.general.string = fullBufferText
+                                Haptics.notify(.success)
+                                toastMessage = "Copied \(total) lines"
+                            } label: {
+                                Label("Copy Full Buffer (\(total))", systemImage: "doc.on.doc.fill")
+                            }
                         }
                         if !filteredLines.isEmpty {
                             ShareLink(item: exportText) {
@@ -92,8 +116,10 @@ struct ContainerLogsView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
+                    .hoverEffect(.highlight)
                 }
             }
+            .plainToolbarChrome()
         }
         .toast($toastMessage)
         .task {
@@ -179,43 +205,31 @@ struct ContainerLogsView: View {
     }
 
     private var consoleView: some View {
-        ScrollViewReader { proxy in
-            ScrollView(wrapLines ? .vertical : [.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    if filteredLines.isEmpty {
-                        Text(stream?.isConnected == true ? "Waiting for log lines…" : "No matching log lines.")
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(Theme.Color.stopped)
-                            .padding(.top, 8)
-                    } else {
-                        ForEach(filteredLines) { line in
-                            Text(line.text)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(color(for: line.text))
-                                .fixedSize(horizontal: !wrapLines, vertical: true)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(line.id)
-                        }
-                    }
+        Group {
+            if filteredLines.isEmpty {
+                ScrollView {
+                    Text(stream?.isConnected == true ? "Waiting for log lines…" : "No matching log lines.")
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(Theme.Color.stopped)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
                 }
-                .padding(14)
-            }
-            .background(Theme.Color.console)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                    .stroke(Theme.Color.border, lineWidth: 1)
-            )
-            .padding(.horizontal, hPad)
-            .onChange(of: stream?.lines.count ?? 0) { _, _ in
-                if autoScroll, let last = filteredLines.last {
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
-                }
+            } else {
+                SelectableLogTextView(
+                    lines: filteredLines,
+                    wrapLines: wrapLines,
+                    autoScroll: autoScroll
+                )
             }
         }
+        .background(Theme.Color.console)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .stroke(Theme.Color.border, lineWidth: 1)
+        )
+        .padding(.horizontal, hPad)
     }
 
     private func chipTint(for lvl: LogLevel) -> Color {
@@ -226,12 +240,124 @@ struct ContainerLogsView: View {
         default:             return Theme.Color.accent
         }
     }
+}
 
-    private func color(for line: String) -> Color {
-        let lower = line.lowercased()
-        if lower.contains("error") || lower.contains("fatal") || lower.contains("panic") { return Theme.Color.error }
-        if lower.contains("warn") { return Theme.Color.paused }
-        if lower.contains("info") { return Theme.Color.running }
-        return Color(white: 0.78)
+// MARK: - Performant Selectable Log View
+
+/// Read-only `UITextView` that renders the visible log buffer as a single
+/// attributed document so users can freely highlight across lines and copy,
+/// while preserving selection when new lines stream in.
+private struct SelectableLogTextView: UIViewRepresentable {
+    let lines: [LogLine]
+    let wrapLines: Bool
+    let autoScroll: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isScrollEnabled = true
+        tv.alwaysBounceVertical = true
+        tv.backgroundColor = .clear
+        tv.overrideUserInterfaceStyle = .dark
+        tv.indicatorStyle = .white
+        tv.dataDetectorTypes = []
+        tv.textContainerInset = UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        tv.textContainer.lineFragmentPadding = 0
+        tv.textContainer.lineBreakMode = wrapLines ? .byCharWrapping : .byClipping
+        tv.textContainer.widthTracksTextView = wrapLines
+        if !wrapLines {
+            tv.textContainer.size = CGSize(width: 100_000, height: .greatestFiniteMagnitude)
+        }
+        return tv
+    }
+
+    func updateUIView(_ tv: UITextView, context: Context) {
+        let coord = context.coordinator
+        let wrapChanged = coord.lastWrapLines != wrapLines
+        if wrapChanged {
+            coord.lastWrapLines = wrapLines
+            tv.textContainer.widthTracksTextView = wrapLines
+            tv.textContainer.lineBreakMode = wrapLines ? .byCharWrapping : .byClipping
+            if wrapLines {
+                tv.textContainer.size = CGSize(width: max(tv.bounds.width, 100), height: .greatestFiniteMagnitude)
+            } else {
+                tv.textContainer.size = CGSize(width: 100_000, height: .greatestFiniteMagnitude)
+            }
+        }
+
+        let firstID = lines.first?.id
+        let lastID = lines.last?.id
+        let contentChanged = coord.lastCount != lines.count
+            || coord.lastFirstID != firstID
+            || coord.lastLastID != lastID
+
+        guard contentChanged else { return }
+        // Don't blow away an active text selection while live logs arrive.
+        if tv.selectedRange.length > 0 && !wrapChanged {
+            return
+        }
+
+        coord.lastCount = lines.count
+        coord.lastFirstID = firstID
+        coord.lastLastID = lastID
+
+        let attr = Self.buildAttributedText(from: lines)
+        let savedOffset = tv.contentOffset
+        tv.attributedText = attr
+
+        if autoScroll && !lines.isEmpty {
+            let endRange = NSRange(location: max(0, attr.length - 1), length: 1)
+            tv.scrollRangeToVisible(endRange)
+        } else {
+            tv.setContentOffset(savedOffset, animated: false)
+        }
+    }
+
+    private static func buildAttributedText(from lines: [LogLine]) -> NSAttributedString {
+        let font = UIFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 4
+
+        let errorColor = UIColor(Theme.Color.error)
+        let warnColor = UIColor(Theme.Color.paused)
+        let infoColor = UIColor(Theme.Color.running)
+        let defaultColor = UIColor(white: 0.78, alpha: 1)
+
+        let result = NSMutableAttributedString()
+        for (idx, line) in lines.enumerated() {
+            let lower = line.text.lowercased()
+            let color: UIColor
+            if lower.contains("error") || lower.contains("fatal") || lower.contains("panic") {
+                color = errorColor
+            } else if lower.contains("warn") {
+                color = warnColor
+            } else if lower.contains("info") {
+                color = infoColor
+            } else {
+                color = defaultColor
+            }
+            let suffix = idx < lines.count - 1 ? "\n" : ""
+            result.append(NSAttributedString(
+                string: line.text + suffix,
+                attributes: [
+                    .font: font,
+                    .foregroundColor: color,
+                    .paragraphStyle: paragraph
+                ]
+            ))
+        }
+        return result
+    }
+
+    final class Coordinator {
+        var lastCount = -1
+        var lastFirstID: UUID?
+        var lastLastID: UUID?
+        var lastWrapLines: Bool?
     }
 }

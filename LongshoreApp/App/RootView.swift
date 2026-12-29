@@ -31,18 +31,7 @@ struct WelcomeView: View {
                 Spacer()
 
                 VStack(spacing: Theme.Spacing.lg) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(Theme.Color.accentSoft)
-                            .frame(width: 84, height: 84)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                    .stroke(Theme.Color.accentBorder, lineWidth: 1)
-                            )
-                        Image(systemName: "shippingbox.fill")
-                            .font(.system(size: 38, weight: .semibold))
-                            .foregroundStyle(Theme.Color.accent)
-                    }
+                    AppBrandIcon(size: 84, cornerRadius: 20)
 
                     VStack(spacing: Theme.Spacing.sm) {
                         Text("Longshore")

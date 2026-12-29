@@ -100,6 +100,7 @@ struct SidebarRootView: View {
                 serverSwitcherRow
                 if !appState.environments.isEmpty {
                     environmentSwitcherRow
+                        .listRowBackground(Color.clear)
                 }
             }
 
@@ -253,12 +254,9 @@ struct SidebarRootView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Theme.Color.accentSoft)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .stroke(Theme.Color.accentBorder, lineWidth: 1)
-        )
+        .background(Theme.Color.accent.opacity(0.16))
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(Theme.Color.accentBorder, lineWidth: 1))
     }
 
     private func environmentTitle(_ env: DockerEnvironment) -> String {

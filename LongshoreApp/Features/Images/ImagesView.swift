@@ -6,6 +6,7 @@ import UIKit
 final class ImagesModel {
     var images: [DockerImage] = []
     var inUseImageNames: Set<String> = []
+    var inUseImageIDs: Set<String> = []
     var isLoading = false
     var isWorking = false
     var errorMessage: String?
@@ -25,14 +26,55 @@ final class ImagesModel {
         }
     }
 
+    static func normalizedReference(_ raw: String) -> String {
+        var ref = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let at = ref.firstIndex(of: "@") {
+            ref = String(ref[..<at])
+        }
+        ref = ref.lowercased()
+        for prefix in ["registry-1.docker.io/library/", "docker.io/library/", "docker.io/", "library/"] {
+            if ref.hasPrefix(prefix) {
+                ref = String(ref.dropFirst(prefix.count))
+                break
+            }
+        }
+        let lastSlash = ref.lastIndex(of: "/")
+        let lastColon = ref.lastIndex(of: ":")
+        let hasTag = lastColon.map { colon in lastSlash == nil || colon > lastSlash! } ?? false
+        if !hasTag && !ref.isEmpty {
+            ref += ":latest"
+        }
+        return ref
+    }
+
+    static func normalizedImageID(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "sha256:", with: "")
+    }
+
     func load(_ client: any ContainerBackend) async {
         isLoading = true
         errorMessage = nil
         async let conts = client.containers()
         do {
-            images = try await client.images()
+            let freshImages = try await client.images()
             let containers = (try? await conts) ?? []
-            inUseImageNames = Set(containers.map(\.image))
+            var names: Set<String> = []
+            var ids: Set<String> = []
+            for container in containers {
+                names.insert(container.image)
+                names.insert(Self.normalizedReference(container.image))
+                if let imgID = container.imageID, !imgID.isEmpty {
+                    ids.insert(Self.normalizedImageID(imgID))
+                }
+                if container.image.lowercased().hasPrefix("sha256:") {
+                    ids.insert(Self.normalizedImageID(container.image))
+                }
+            }
+            images = freshImages
+            inUseImageNames = names
+            inUseImageIDs = ids
         } catch {
             errorMessage = error.localizedDescription
             _ = try? await conts
@@ -41,8 +83,25 @@ final class ImagesModel {
     }
 
     func isUsed(_ image: DockerImage) -> Bool {
+        if image.inUse == true || (image.containerCount ?? 0) > 0 {
+            return true
+        }
+        let cleanID = Self.normalizedImageID(image.id)
+        if !cleanID.isEmpty {
+            let short = String(cleanID.prefix(12))
+            if inUseImageIDs.contains(where: { $0 == cleanID || $0.hasPrefix(short) || cleanID.hasPrefix($0) }) {
+                return true
+            }
+        }
         if image.isDangling { return false }
+        let tags = (image.repoTags ?? []).filter { $0 != "<none>:<none>" }
+        if !tags.isEmpty {
+            return tags.contains { tag in
+                inUseImageNames.contains(tag) || inUseImageNames.contains(Self.normalizedReference(tag))
+            }
+        }
         return inUseImageNames.contains(image.displayTag)
+            || inUseImageNames.contains(Self.normalizedReference(image.displayTag))
     }
 
     func pull(_ reference: String, client: any ContainerBackend) async -> Bool {
@@ -83,13 +142,15 @@ final class ImagesModel {
         defer { isWorking = false }
         do {
             let summary = try await client.pruneImages(all: all)
+            // Always re-fetch fresh images + containers so reclaimable space
+            // is recomputed from post-prune server state (e.g. drops to 0 B).
+            await load(client)
             Haptics.notify(.success)
             if summary.reclaimedBytes > 0 {
                 statusMessage = "Reclaimed \(Format.bytes(summary.reclaimedBytes))."
             } else {
                 statusMessage = all ? "No unused images to prune." : "No dangling images to prune."
             }
-            await load(client)
         } catch {
             Haptics.notify(.error)
             errorMessage = error.localizedDescription
@@ -217,6 +278,7 @@ struct ImagesView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     EnvironmentMenu()
                 }
+                .plainToolbarChrome()
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: Theme.Spacing.md) {
@@ -250,6 +312,7 @@ struct ImagesView: View {
                     .accessibilityLabel("Pull image")
                 }
             }
+            .plainToolbarChrome()
         }
         .sheet(isPresented: $showingPull) { pullSheet }
         .confirmationDialog(
@@ -304,16 +367,14 @@ struct ImagesView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if model.unusedSize > 0 {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(Format.bytes(model.unusedSize))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.Color.paused)
-                            .monospacedDigit()
-                        Text("reclaimable")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(Format.bytes(model.unusedSize))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(model.unusedSize > 0 ? Theme.Color.paused : .secondary)
+                        .monospacedDigit()
+                    Text("reclaimable")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -496,6 +557,7 @@ struct ImageDetailView: View {
                     Pill(text: "dangling", tint: Theme.Color.paused)
                 }
             }
+            .plainToolbarChrome()
         }
         .confirmationDialog(
             "Delete \(image.displayTag)?",
