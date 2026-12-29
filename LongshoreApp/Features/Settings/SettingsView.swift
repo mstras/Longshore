@@ -1,9 +1,16 @@
 import SwiftUI
 
 struct MoreView: View {
+    enum Mode {
+        case full
+        case settingsOnly
+    }
+
     @Environment(AppState.self) private var appState
     @AppStorage("longshore.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("longshore.pollInterval") private var pollInterval: Double = 2.0
+
+    var mode: Mode = .full
 
     @State private var confirmSystemPrune = false
     @State private var isPruning = false
@@ -21,13 +28,15 @@ struct MoreView: View {
                     .listRowBackground(Color.clear)
                 }
 
-                Section("Resources") {
-                    NavigationLink {
-                        VolumesView()
-                    } label: { Label("Volumes", systemImage: "externaldrive.fill") }
-                    NavigationLink {
-                        NetworksView()
-                    } label: { Label("Networks", systemImage: "network") }
+                if mode == .full {
+                    Section("Resources") {
+                        NavigationLink {
+                            VolumesView()
+                        } label: { Label("Volumes", systemImage: "externaldrive.fill") }
+                        NavigationLink {
+                            NetworksView()
+                        } label: { Label("Networks", systemImage: "network") }
+                    }
                 }
 
                 if appState.capabilities.contains(.multiHost) && !appState.environments.isEmpty {
@@ -74,16 +83,18 @@ struct MoreView: View {
                     }
                 }
 
-                Section("Connection") {
-                    NavigationLink {
-                        ServerListView()
-                    } label: {
-                        HStack {
-                            Label("Servers", systemImage: "server.rack")
-                            Spacer()
-                            Text(appState.activeServerTitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                if mode == .full {
+                    Section("Connection") {
+                        NavigationLink {
+                            ServerListView()
+                        } label: {
+                            HStack {
+                                Label("Servers", systemImage: "server.rack")
+                                Spacer()
+                                Text(appState.activeServerTitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -96,7 +107,7 @@ struct MoreView: View {
             }
             .scrollContentBackground(.hidden)
             .background(ScreenBackground())
-            .navigationTitle("More")
+            .navigationTitle(mode == .settingsOnly ? "Settings" : "More")
             .confirmationDialog(
                 "Prune unused Docker data?",
                 isPresented: $confirmSystemPrune,
@@ -134,6 +145,7 @@ struct MoreView: View {
 
 struct EnvironmentsView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         ScrollView {
@@ -145,14 +157,32 @@ struct EnvironmentsView: View {
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 4)
 
-                ForEach(appState.environments) { env in
-                    let isSelected = env.id == appState.selectedEnvironmentID
-                    Button {
-                        appState.selectEnvironment(env.id)
-                    } label: {
-                        environmentCard(env, selected: isSelected)
+                if horizontalSizeClass == .regular {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 320), spacing: Theme.Spacing.md)],
+                        spacing: Theme.Spacing.md
+                    ) {
+                        ForEach(appState.environments) { env in
+                            let isSelected = env.id == appState.selectedEnvironmentID
+                            Button {
+                                appState.selectEnvironment(env.id)
+                            } label: {
+                                environmentCard(env, selected: isSelected)
+                            }
+                            .buttonStyle(ScalePressButtonStyle())
+                            .pointerHover()
+                        }
                     }
-                    .buttonStyle(ScalePressButtonStyle())
+                } else {
+                    ForEach(appState.environments) { env in
+                        let isSelected = env.id == appState.selectedEnvironmentID
+                        Button {
+                            appState.selectEnvironment(env.id)
+                        } label: {
+                            environmentCard(env, selected: isSelected)
+                        }
+                        .buttonStyle(ScalePressButtonStyle())
+                    }
                 }
 
                 Text(appState.selectedServer?.backendKind == .portainer
@@ -163,7 +193,8 @@ struct EnvironmentsView: View {
                     .padding(.top, Theme.Spacing.xs)
                     .padding(.horizontal, 4)
             }
-            .padding(Theme.Spacing.lg)
+            .padding(Theme.Layout.horizontalPadding(for: horizontalSizeClass))
+            .readableWidth(Theme.Layout.dashboardMaxWidth)
         }
         .background(ScreenBackground())
         .navigationTitle("Environments")

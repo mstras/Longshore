@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContainerTerminalView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let container: DockerContainer
 
     @State private var stream: ExecStream?
@@ -12,13 +13,16 @@ struct ContainerTerminalView: View {
 
     private let shells = ["/bin/sh", "/bin/bash", "/bin/ash"]
     private let quickCommands = ["ls -la", "ps", "df -h", "env", "clear"]
+    private var hPad: CGFloat {
+        Theme.Layout.horizontalPadding(for: horizontalSizeClass)
+    }
 
     var body: some View {
         VStack(spacing: Theme.Spacing.sm) {
             transcript
             if let stream, let error = stream.errorMessage {
                 ErrorBanner(message: error) { restart() }
-                    .padding(.horizontal, Theme.Spacing.lg)
+                    .padding(.horizontal, hPad)
             }
             quickKeyBar
             inputBar
@@ -51,6 +55,7 @@ struct ContainerTerminalView: View {
         }
         .onAppear(perform: connect)
         .onChange(of: shell) { _, _ in restart() }
+        .onChange(of: appState.refreshTrigger) { _, _ in restart() }
         .onDisappear { stream?.stop() }
     }
 
@@ -75,7 +80,7 @@ struct ContainerTerminalView: View {
                 RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                     .stroke(Theme.Color.border, lineWidth: 1)
             )
-            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.horizontal, hPad)
             .padding(.top, Theme.Spacing.xs)
             .onChange(of: stream?.lines.count ?? 0) {
                 if let last = stream?.lines.last {
@@ -110,7 +115,7 @@ struct ContainerTerminalView: View {
                     }
                 }
             }
-            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.horizontal, hPad)
         }
     }
 
@@ -129,6 +134,7 @@ struct ContainerTerminalView: View {
                 )
         }
         .buttonStyle(ScalePressButtonStyle())
+        .hoverEffect(.highlight)
     }
 
     private var inputBar: some View {
@@ -157,7 +163,7 @@ struct ContainerTerminalView: View {
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .stroke(Theme.Color.border, lineWidth: 1)
         )
-        .padding(.horizontal, Theme.Spacing.lg)
+        .padding(.horizontal, hPad)
     }
 
     private func color(for kind: TerminalLine.Kind) -> Color {

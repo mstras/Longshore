@@ -147,6 +147,46 @@ enum Theme {
         static let card: CGFloat = 18
         static let lg: CGFloat = 20
     }
+
+    enum Layout {
+        static let readableMaxWidth: CGFloat = 760
+        static let dashboardMaxWidth: CGFloat = 1160
+
+        static func horizontalPadding(for sizeClass: UserInterfaceSizeClass?) -> CGFloat {
+            sizeClass == .regular ? Spacing.xl : Spacing.lg
+        }
+    }
+}
+
+// MARK: - Adaptive Width & Pointer Hover Helpers
+
+/// Constrains detail / long-form content to a comfortable reading measure on
+/// regular width while leaving compact iPhone layouts untouched.
+struct ReadableContentModifier: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    var maxWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        if horizontalSizeClass == .regular {
+            content
+                .frame(maxWidth: maxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func readableWidth(_ maxWidth: CGFloat = Theme.Layout.readableMaxWidth) -> some View {
+        modifier(ReadableContentModifier(maxWidth: maxWidth))
+    }
+
+    func pointerHover(cornerRadius: CGFloat = Theme.Radius.card) -> some View {
+        self
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .hoverEffect(.highlight)
+    }
 }
 
 // MARK: - Ambient Screen Background
@@ -485,6 +525,7 @@ struct IconActionButton: View {
             )
         }
         .buttonStyle(ScalePressButtonStyle())
+        .hoverEffect(.highlight)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.45 : 1)
     }
@@ -526,6 +567,7 @@ struct FilterChip: View {
             )
         }
         .buttonStyle(ScalePressButtonStyle())
+        .hoverEffect(.highlight)
     }
 }
 
@@ -676,6 +718,7 @@ struct AppearanceSwitcher: View {
                     )
                 }
                 .buttonStyle(ScalePressButtonStyle())
+                .hoverEffect(.highlight)
             }
         }
     }

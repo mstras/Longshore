@@ -96,6 +96,7 @@ final class StackDetailModel {
 
 struct StackDetailView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var model: StackDetailModel
     @State private var isEditingYAML = false
 
@@ -118,9 +119,10 @@ struct StackDetailView: View {
                 servicesSection
                 composeSection
             }
-            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.horizontal, Theme.Layout.horizontalPadding(for: horizontalSizeClass))
             .padding(.top, Theme.Spacing.xs)
             .padding(.bottom, Theme.Spacing.xl)
+            .readableWidth(Theme.Layout.readableMaxWidth)
         }
         .background(ScreenBackground())
         .navigationTitle(stack.name)
@@ -134,6 +136,10 @@ struct StackDetailView: View {
         .task {
             guard let client = appState.client else { return }
             await model.load(client: client)
+        }
+        .onChange(of: appState.refreshTrigger) { _, _ in
+            guard appState.selectedTab == .stacks, let client = appState.client else { return }
+            Task { await model.load(client: client) }
         }
     }
 
@@ -194,6 +200,7 @@ struct StackDetailView: View {
                                     .padding(.vertical, 12)
                             }
                             .buttonStyle(.plain)
+                            .pointerHover(cornerRadius: Theme.Radius.md)
 
                             if idx < model.containers.count - 1 {
                                 HairlineDivider(inset: 14)

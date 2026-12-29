@@ -7,7 +7,7 @@ struct RootView: View {
         if appState.client == nil {
             WelcomeView()
         } else {
-            MainTabView()
+            AdaptiveRootView()
                 // Keyed to the server (not the environment) so switching Hawser
                 // hosts doesn't re-fetch the environment list on every switch.
                 .task(id: serverKey) { await appState.loadEnvironments() }
@@ -94,6 +94,7 @@ struct WelcomeView: View {
                 .padding(.horizontal, Theme.Spacing.xl)
                 .padding(.bottom, Theme.Spacing.xl)
             }
+            .readableWidth(520)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ScreenBackground())
             .sheet(isPresented: $showingAdd) {
@@ -126,30 +127,11 @@ struct MainTabView: View {
     var body: some View {
         @Bindable var state = appState
         TabView(selection: $state.selectedTab) {
-            DashboardView()
-                .tabItem { Label("Overview", systemImage: "square.grid.2x2.fill") }
-                .tag(AppTab.overview)
-
-            ContainersView()
-                .tabItem { Label("Containers", systemImage: "shippingbox.fill") }
-                .tag(AppTab.containers)
-
-            if appState.capabilities.contains(.stacksRead) {
-                StacksView()
-                    .tabItem { Label("Stacks", systemImage: "square.stack.3d.up.fill") }
-                    .tag(AppTab.stacks)
+            ForEach(AppTab.compactTabs(for: appState.capabilities)) { tab in
+                tab.destinationView()
+                    .tabItem { Label(tab.title, systemImage: tab.systemImage) }
+                    .tag(tab)
             }
-
-            ImagesView()
-                .tabItem { Label("Images", systemImage: "opticaldisc.fill") }
-                .tag(AppTab.images)
-
-            MoreView()
-                .tabItem { Label("More", systemImage: "ellipsis.circle.fill") }
-                .tag(AppTab.more)
         }
-        // Re-create tab content when the active server OR environment changes, so
-        // every tab reloads against the newly selected Hawser host.
-        .id("\(appState.selectedServerID?.uuidString ?? (appState.isDemoMode ? "demo" : "none"))-\(appState.selectedEnvironmentID)")
     }
 }

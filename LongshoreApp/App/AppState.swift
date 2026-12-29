@@ -1,12 +1,119 @@
 import SwiftUI
 import Observation
 
-enum AppTab: Int, Hashable {
+// MARK: - Unified Navigation Sections
+
+/// Single source of truth for both the compact iPhone `TabView` and the
+/// regular-width iPad `NavigationSplitView` sidebar.
+enum AppTab: Int, Hashable, CaseIterable, Identifiable {
     case overview
     case containers
     case stacks
     case images
     case more
+    case volumes
+    case networks
+    case servers
+    case settings
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview:   return "Overview"
+        case .containers: return "Containers"
+        case .stacks:     return "Stacks"
+        case .images:     return "Images"
+        case .more:       return "More"
+        case .volumes:    return "Volumes"
+        case .networks:   return "Networks"
+        case .servers:    return "Servers"
+        case .settings:   return "Settings"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .overview:   return "square.grid.2x2.fill"
+        case .containers: return "shippingbox.fill"
+        case .stacks:     return "square.stack.3d.up.fill"
+        case .images:     return "opticaldisc.fill"
+        case .more:       return "ellipsis.circle.fill"
+        case .volumes:    return "externaldrive.fill"
+        case .networks:   return "network"
+        case .servers:    return "server.rack"
+        case .settings:   return "gearshape.fill"
+        }
+    }
+
+    /// Sections that present a 3-column split (sidebar → item list → item detail)
+    /// on regular width.
+    var usesThreeColumnLayout: Bool {
+        switch self {
+        case .containers, .stacks, .images: return true
+        default:                            return false
+        }
+    }
+
+    func isAvailable(in capabilities: BackendCapabilities) -> Bool {
+        switch self {
+        case .stacks: return capabilities.contains(.stacksRead)
+        default:      return true
+        }
+    }
+
+    static func compactTabs(for capabilities: BackendCapabilities) -> [AppTab] {
+        [.overview, .containers, .stacks, .images, .more]
+            .filter { $0.isAvailable(in: capabilities) }
+    }
+
+    static func sidebarPrimarySections(for capabilities: BackendCapabilities) -> [AppTab] {
+        [.overview, .containers, .stacks, .images]
+            .filter { $0.isAvailable(in: capabilities) }
+    }
+
+    static var sidebarResourceSections: [AppTab] {
+        [.volumes, .networks]
+    }
+
+    static var sidebarBottomSections: [AppTab] {
+        [.servers, .settings]
+    }
+
+    /// Maps the current selection safely when switching between compact `TabView`
+    /// and regular-width sidebar shells, or when backend capabilities change.
+    func normalized(forCompact: Bool, capabilities: BackendCapabilities) -> AppTab {
+        guard isAvailable(in: capabilities) else { return .overview }
+        if forCompact {
+            switch self {
+            case .volumes, .networks, .servers, .settings: return .more
+            default:                                       return self
+            }
+        } else {
+            return self == .more ? .settings : self
+        }
+    }
+
+    @MainActor
+    @ViewBuilder
+    func destinationView() -> some View {
+        switch self {
+        case .overview:   DashboardView()
+        case .containers: ContainersView()
+        case .stacks:     StacksView()
+        case .images:     ImagesView()
+        case .more:       MoreView()
+        case .volumes:    NavigationStack { VolumesView() }
+        case .networks:   NavigationStack { NetworksView() }
+        case .servers:    NavigationStack { ServerListView() }
+        case .settings:   MoreView(mode: .settingsOnly)
+        }
+    }
+}
+
+enum ContainerRoute: Hashable {
+    case logs
+    case terminal
 }
 
 /// Central, observable app state. Owns the configured servers, the current
@@ -24,6 +131,19 @@ final class AppState {
     var selectedTab: AppTab = .overview
     /// Optional preset consumed by `ContainersView` when jumping from Dashboard KPIs.
     var requestedContainerFilter: String?
+
+    /// Shared detail selections so state survives compact ↔ regular shell swaps.
+    var selectedContainer: DockerContainer?
+    var selectedStack: ComposeStack?
+    var selectedImage: DockerImage?
+    var pendingContainerRoute: ContainerRoute?
+
+    /// Tracked by `AdaptiveRootView` so keyboard shortcuts normalize targets accurately.
+    var isCompactWidth = false
+
+    /// Monotonic counters incremented by hardware keyboard commands (⌘R, ⌘F).
+    var refreshTrigger = 0
+    var searchFocusTrigger = 0
 
     /// Hawser/environment list for the active server. Loaded on connect; drives the switcher.
     var environments: [DockerEnvironment] = []
@@ -62,6 +182,25 @@ final class AppState {
     func openContainers(filter: String? = nil) {
         requestedContainerFilter = filter
         selectedTab = .containers
+    }
+
+    func selectTab(_ tab: AppTab) {
+        selectedTab = tab.normalized(forCompact: isCompactWidth, capabilities: capabilities)
+    }
+
+    func triggerRefresh() {
+        refreshTrigger &+= 1
+    }
+
+    func triggerSearchFocus() {
+        searchFocusTrigger &+= 1
+    }
+
+    func clearDetailSelections() {
+        selectedContainer = nil
+        selectedStack = nil
+        selectedImage = nil
+        pendingContainerRoute = nil
     }
 
     // MARK: Backend factory
@@ -137,6 +276,7 @@ final class AppState {
         selectedServerID = id
         isDemoMode = false
         environments = []
+        clearDetailSelections()
         ServerStore.saveSelectedID(id)
         rebuildClient()
     }
@@ -168,11 +308,13 @@ final class AppState {
         if isDemoMode {
             guard demoEnvironmentID != id else { return }
             demoEnvironmentID = id
+            clearDetailSelections()
             rebuildClient()
             return
         }
         guard var server = selectedServer, server.selectedEnvironmentID != id else { return }
         server.selectedEnvironmentID = id
+        clearDetailSelections()
         updateServer(server, secret: nil)
     }
 
@@ -180,12 +322,14 @@ final class AppState {
         isDemoMode = true
         environments = SampleData.environments
         demoEnvironmentID = SampleData.environments.first?.id ?? "1"
+        clearDetailSelections()
         rebuildClient()
     }
 
     func exitDemoMode() {
         isDemoMode = false
         environments = []
+        clearDetailSelections()
         rebuildClient()
     }
 
