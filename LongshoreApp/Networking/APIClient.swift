@@ -69,6 +69,7 @@ struct Endpoint {
 
     static func dashboardStats() -> Endpoint { .init(path: "/api/dashboard/stats", method: "GET") }
     static func dashboardStatsStream() -> Endpoint { .init(path: "/api/dashboard/stats/stream", method: "GET") }
+    static func hostInfo(_ e: String) -> Endpoint { .init(path: "/api/host", method: "GET", query: env(e)) }
     static func containerStatsAll(_ e: String) -> Endpoint { .init(path: "/api/containers/stats", method: "GET", query: env(e)) }
 
     static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
@@ -107,6 +108,20 @@ private actor DemoMutations {
     }
 }
 
+// MARK: - Host CPU cache (core count doesn't change per environment)
+
+private actor HostCPUCache {
+    private var countsByEnv: [String: Int] = [:]
+
+    func value(for envID: String) -> Int? {
+        countsByEnv[envID]
+    }
+
+    func set(_ count: Int, for envID: String) {
+        countsByEnv[envID] = count
+    }
+}
+
 // MARK: - API Client
 
 final class APIClient: ContainerBackend, @unchecked Sendable {
@@ -119,6 +134,7 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
     private let token: String?
     private let reauthGate = ReauthGate()
     private let demoMutations = DemoMutations()
+    private let hostCPUCache = HostCPUCache()
 
     /// When true, the client serves bundled sample data and performs no network I/O.
     let isDemo: Bool
@@ -684,6 +700,30 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
         }
         let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Dashboard stats stream failed." : trimmed
+    }
+
+    func hostCPUCount() async throws -> Int? {
+        if isDemo { return SampleData.systemInfo(for: environmentID).cpuCount }
+        let envID = environmentID
+        if let cached = await hostCPUCache.value(for: envID) {
+            return cached
+        }
+        let data = try await send(.hostInfo(envID))
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        for key in ["cpus", "cpuCount", "NCPU"] {
+            if let value = obj[key] as? Int, value > 0 {
+                await hostCPUCache.set(value, for: envID)
+                return value
+            }
+            if let value = obj[key] as? Double, value > 0 {
+                let count = Int(value)
+                await hostCPUCache.set(count, for: envID)
+                return count
+            }
+        }
+        return nil
     }
 
     func dashboardStats() async throws -> DashboardEnvironmentStats? {

@@ -105,6 +105,7 @@ protocol ContainerBackend: AnyObject, Sendable {
     func dashboardStatsStream() -> AsyncThrowingStream<DashboardEnvironmentStats, Error>?
     func dashboardStats() async throws -> DashboardEnvironmentStats?
     func containerStatsAll() async throws -> [ContainerStats]
+    func hostCPUCount() async throws -> Int?
     func hostUsage(running: [String]) async throws -> HostUsage
 
     // Updates
@@ -122,6 +123,7 @@ extension ContainerBackend {
     func dashboardStatsStream() -> AsyncThrowingStream<DashboardEnvironmentStats, Error>? { nil }
     func dashboardStats() async throws -> DashboardEnvironmentStats? { nil }
     func containerStatsAll() async throws -> [ContainerStats] { [] }
+    func hostCPUCount() async throws -> Int? { nil }
 
     /// Aggregates CPU% and memory from per-container stats with bounded
     /// concurrency (at most 6 in-flight requests) so large hosts don't stall.

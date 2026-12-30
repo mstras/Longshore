@@ -4,6 +4,7 @@ import SwiftUI
 @Observable
 final class DashboardModel {
     var dashboardStats: DashboardEnvironmentStats?
+    var hostCPUCount: Int?
     var info: SystemInfo?
     var containers: [DockerContainer] = []
     var images: [DockerImage] = []
@@ -51,8 +52,10 @@ final class DashboardModel {
                 )
             }
 
+            let cachedCPU = hostCPUCount
             async let contsTask = client.containers()
             async let allStatsTask = client.containerStatsAll()
+            async let cpuCountTask: Int? = (cachedCPU == nil) ? (try? await client.hostCPUCount()) : cachedCPU
             do {
                 self.containers = try await contsTask
             } catch {
@@ -60,6 +63,9 @@ final class DashboardModel {
             }
             let allStats = (try? await allStatsTask) ?? []
             applyContainerStats(allStats)
+            if let cpus = await cpuCountTask, cpus > 0 {
+                self.hostCPUCount = cpus
+            }
             isLoading = false
             return
         }
@@ -149,6 +155,7 @@ final class DashboardModel {
 
     private func resetLiveSeries() {
         dashboardStats = nil
+        hostCPUCount = nil
         usage = nil
         isMeasuringHost = false
         containerStats = []
@@ -679,6 +686,15 @@ struct DashboardView: View {
     private func usageCard(_ usage: HostUsage) -> some View {
         let cpu = usage.cpuFraction
         let mem = usage.memFraction
+        let cpuSubtitle: String
+        if let cpus = model.hostCPUCount, cpus > 0 {
+            let coresUsed = max(0, (usage.cpuPercent / 100.0) * Double(cpus))
+            cpuSubtitle = String(format: "%.1f of %d %@", coresUsed, cpus, cpus == 1 ? "core" : "cores")
+        } else if let cores = model.info?.cpuCount, cores > 0 {
+            cpuSubtitle = "\(cores) core\(cores == 1 ? "" : "s")"
+        } else {
+            cpuSubtitle = "host total"
+        }
         let memSubtitle = usage.memTotalBytes > 0
             ? "\(Format.bytes(usage.memUsedBytes)) / \(Format.bytes(usage.memTotalBytes))"
             : Format.bytes(usage.memUsedBytes)
@@ -690,7 +706,7 @@ struct DashboardView: View {
                         fraction: cpu,
                         label: "CPU",
                         value: Format.cpu(usage.cpuPercent),
-                        subtitle: "host total",
+                        subtitle: cpuSubtitle,
                         tint: Theme.Color.accent,
                         size: isRegularWidth ? 120 : 104
                     )
