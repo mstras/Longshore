@@ -67,7 +67,8 @@ struct Endpoint {
         .init(path: "/api/stacks/\(seg(name))/\(seg(action))", method: "POST", query: env(e))
     }
 
-    static func dashboardMetrics(_ e: String) -> Endpoint { .init(path: "/api/dashboard/metrics/\(seg(e))", method: "GET") }
+    static func dashboardStats() -> Endpoint { .init(path: "/api/dashboard/stats", method: "GET") }
+    static func containerStatsAll(_ e: String) -> Endpoint { .init(path: "/api/containers/stats", method: "GET", query: env(e)) }
 
     static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
     static func pendingUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/pending-updates", method: "GET", query: env(e)) }
@@ -472,6 +473,53 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
         if isDemo { return }
         let payload = try JSONSerialization.data(withJSONObject: ["compose": yaml, "content": yaml])
         try await send(.updateStackCompose(environmentID, name), body: payload)
+    }
+
+    // MARK: Metrics
+
+    func dashboardStats() async throws -> DashboardEnvironmentStats? {
+        if isDemo { return SampleData.dashboardStats(for: environmentID) }
+        let entries = try decode([DashboardEnvironmentStats].self, from: await send(.dashboardStats()))
+        return entries.first(where: { $0.id == environmentID }) ?? (environmentID.isEmpty ? entries.first : nil)
+    }
+
+    func containerStatsAll() async throws -> [ContainerStats] {
+        if isDemo { return SampleData.containerStatsAll(for: environmentID) }
+        return try decode([ContainerStats].self, from: await send(.containerStatsAll(environmentID)))
+    }
+
+    func hostUsage(running: [String]) async throws -> HostUsage {
+        if isDemo { return SampleData.hostUsage(for: environmentID) }
+        async let dashTask = dashboardStats()
+        async let allStatsTask = containerStatsAll()
+        let allStats = (try? await allStatsTask) ?? []
+        var perCPU: [String: Double] = [:]
+        var perStats: [String: ContainerStats] = [:]
+        for stat in allStats where !stat.containerID.isEmpty {
+            perCPU[stat.containerID] = stat.cpuPercent
+            perStats[stat.containerID] = stat
+        }
+        if let dash = try? await dashTask {
+            return HostUsage(
+                cpuPercent: dash.metrics.cpuPercent,
+                memPercent: dash.metrics.memoryPercent,
+                memUsedBytes: dash.metrics.memoryUsed,
+                memTotalBytes: dash.metrics.memoryTotal,
+                perContainerCPU: perCPU,
+                perContainerStats: perStats
+            )
+        }
+        let memUsed = allStats.reduce(0.0) { $0 + $1.memUsageBytes }
+        let memTotal = allStats.reduce(0.0) { max($0, $1.memLimitBytes) }
+        let cpu = min(100.0, allStats.reduce(0.0) { $0 + $1.cpuPercent })
+        return HostUsage(
+            cpuPercent: cpu,
+            memPercent: nil,
+            memUsedBytes: memUsed,
+            memTotalBytes: memTotal,
+            perContainerCPU: perCPU,
+            perContainerStats: perStats
+        )
     }
 
     // MARK: Updates

@@ -92,7 +92,47 @@ enum DockerEngineWire {
         }
         let memUsage = max(0, rawUsage - cache)
 
-        return ContainerStats(cpuPercent: cpuPercent, memUsageBytes: memUsage, memLimitBytes: memLimit)
+        var netRx: Double?
+        var netTx: Double?
+        if let networks = root["networks"] as? [String: [String: Any]], !networks.isEmpty {
+            var rxSum = 0.0
+            var txSum = 0.0
+            for net in networks.values {
+                rxSum += number(net["rx_bytes"])
+                txSum += number(net["tx_bytes"])
+            }
+            netRx = rxSum
+            netTx = txSum
+        }
+
+        var blkRead: Double?
+        var blkWrite: Double?
+        if let blkio = root["blkio_stats"] as? [String: Any],
+           let entries = blkio["io_service_bytes_recursive"] as? [[String: Any]],
+           !entries.isEmpty {
+            var readSum = 0.0
+            var writeSum = 0.0
+            for entry in entries {
+                let op = (entry["op"] as? String)?.lowercased() ?? ""
+                let value = number(entry["value"])
+                if op == "read" { readSum += value }
+                else if op == "write" { writeSum += value }
+            }
+            blkRead = readSum
+            blkWrite = writeSum
+        }
+
+        return ContainerStats(
+            cpuPercent: cpuPercent,
+            memUsageBytes: memUsage,
+            memoryRawBytes: rawUsage,
+            memoryCacheBytes: cache,
+            memLimitBytes: memLimit,
+            networkRxBytes: netRx,
+            networkTxBytes: netTx,
+            blockReadBytes: blkRead,
+            blockWriteBytes: blkWrite
+        )
     }
 
     // MARK: Volumes

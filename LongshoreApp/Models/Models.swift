@@ -634,48 +634,367 @@ struct ContainerSpec: Hashable {
 // MARK: - Stats
 
 struct ContainerStats: Codable, Hashable {
+    var containerID: String = ""
+    var name: String? = nil
+    var stack: String? = nil
     var cpuPercent: Double
     var memUsageBytes: Double
+    var memoryRawBytes: Double? = nil
+    var memoryCacheBytes: Double? = nil
     var memLimitBytes: Double
+    var memoryPercentRaw: Double? = nil
+    var networkRxBytes: Double? = nil
+    var networkTxBytes: Double? = nil
+    var blockReadBytes: Double? = nil
+    var blockWriteBytes: Double? = nil
 
     var memPercent: Double {
-        memLimitBytes > 0 ? (memUsageBytes / memLimitBytes) : 0
+        if let raw = memoryPercentRaw {
+            return min(1, max(0, raw / 100))
+        }
+        return memLimitBytes > 0 ? min(1, max(0, memUsageBytes / memLimitBytes)) : 0
+    }
+
+    var memoryPercentValue: Double {
+        memoryPercentRaw ?? (memPercent * 100)
+    }
+
+    var isNearMemoryLimit: Bool {
+        memPercent >= 0.85
+    }
+
+    var hasNetworkIO: Bool {
+        networkRxBytes != nil || networkTxBytes != nil
+    }
+
+    var hasBlockIO: Bool {
+        blockReadBytes != nil || blockWriteBytes != nil
     }
 
     enum CodingKeys: String, CodingKey {
+        case containerID = "id"
+        case name
+        case stack
         case cpuPercent
         case memUsageBytes = "memoryUsage"
+        case memoryRawBytes = "memoryRaw"
+        case memoryCacheBytes = "memoryCache"
         case memLimitBytes = "memoryLimit"
+        case memoryPercentRaw = "memoryPercent"
+        case networkRxBytes = "networkRx"
+        case networkTxBytes = "networkTx"
+        case blockReadBytes = "blockRead"
+        case blockWriteBytes = "blockWrite"
     }
 
-    init(cpuPercent: Double, memUsageBytes: Double, memLimitBytes: Double) {
+    init(
+        containerID: String = "",
+        name: String? = nil,
+        stack: String? = nil,
+        cpuPercent: Double,
+        memUsageBytes: Double,
+        memoryRawBytes: Double? = nil,
+        memoryCacheBytes: Double? = nil,
+        memLimitBytes: Double,
+        memoryPercentRaw: Double? = nil,
+        networkRxBytes: Double? = nil,
+        networkTxBytes: Double? = nil,
+        blockReadBytes: Double? = nil,
+        blockWriteBytes: Double? = nil
+    ) {
+        self.containerID = containerID
+        self.name = name
+        self.stack = stack
         self.cpuPercent = cpuPercent
         self.memUsageBytes = memUsageBytes
+        self.memoryRawBytes = memoryRawBytes
+        self.memoryCacheBytes = memoryCacheBytes
         self.memLimitBytes = memLimitBytes
+        self.memoryPercentRaw = memoryPercentRaw
+        self.networkRxBytes = networkRxBytes
+        self.networkTxBytes = networkTxBytes
+        self.blockReadBytes = blockReadBytes
+        self.blockWriteBytes = blockWriteBytes
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        cpuPercent = (try? c.decode(Double.self, forKey: .cpuPercent)) ?? 0
-        memUsageBytes = (try? c.decode(Double.self, forKey: .memUsageBytes)) ?? 0
-        memLimitBytes = (try? c.decode(Double.self, forKey: .memLimitBytes)) ?? 0
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks {
+                if let v = try? c.decode(String.self, forKey: FlexKey(k)) { return v }
+            }
+            return nil
+        }
+        func dbl(_ ks: [String]) -> Double? {
+            for k in ks {
+                if let v = try? c.decode(Double.self, forKey: FlexKey(k)) { return v }
+                if let i = try? c.decode(Int.self, forKey: FlexKey(k)) { return Double(i) }
+            }
+            return nil
+        }
+        containerID = str(["id", "Id", "ID", "containerId", "containerID"]) ?? ""
+        name = str(["name", "Name", "containerName"])
+        stack = str(["stack", "stackName"])
+        cpuPercent = dbl(["cpuPercent", "cpu_percent"]) ?? 0
+        memUsageBytes = dbl(["memoryUsage", "memUsageBytes", "memoryUsed"]) ?? 0
+        memoryRawBytes = dbl(["memoryRaw"])
+        memoryCacheBytes = dbl(["memoryCache"])
+        memLimitBytes = dbl(["memoryLimit", "memLimitBytes"]) ?? 0
+        memoryPercentRaw = dbl(["memoryPercent", "memPercent"])
+        networkRxBytes = dbl(["networkRx", "netRx"])
+        networkTxBytes = dbl(["networkTx", "netTx"])
+        blockReadBytes = dbl(["blockRead", "blkRead"])
+        blockWriteBytes = dbl(["blockWrite", "blkWrite"])
+    }
+}
+
+struct ContainerIORates: Hashable, Sendable {
+    var netRxBytesPerSec: Double?
+    var netTxBytesPerSec: Double?
+    var blockReadBytesPerSec: Double?
+    var blockWriteBytesPerSec: Double?
+
+    var hasNetworkRates: Bool { netRxBytesPerSec != nil || netTxBytesPerSec != nil }
+    var hasBlockRates: Bool { blockReadBytesPerSec != nil || blockWriteBytesPerSec != nil }
+
+    static func diff(from previous: ContainerStats, to current: ContainerStats, elapsed: TimeInterval) -> ContainerIORates {
+        guard elapsed > 0.2 else { return ContainerIORates() }
+        func rate(_ prev: Double?, _ curr: Double?) -> Double? {
+            guard let prev, let curr else { return nil }
+            return max(0, curr - prev) / elapsed
+        }
+        return ContainerIORates(
+            netRxBytesPerSec: rate(previous.networkRxBytes, current.networkRxBytes),
+            netTxBytesPerSec: rate(previous.networkTxBytes, current.networkTxBytes),
+            blockReadBytesPerSec: rate(previous.blockReadBytes, current.blockReadBytes),
+            blockWriteBytesPerSec: rate(previous.blockWriteBytes, current.blockWriteBytes)
+        )
     }
 }
 
 // MARK: - Host usage (aggregated live metrics)
 
 struct HostUsage: Hashable {
-    var cpuPercent: Double      // summed container CPU %
+    /// Host-relative CPU percentage (0–100). Never divide by core count.
+    var cpuPercent: Double
+    /// Optional host-relative memory percentage (0–100) from Dockhand metrics.
+    var memPercent: Double? = nil
     var memUsedBytes: Double
     var memTotalBytes: Double
     /// Per-container live CPU% keyed by container ID, for compact list badges.
     var perContainerCPU: [String: Double] = [:]
+    /// Per-container full stats keyed by container ID.
+    var perContainerStats: [String: ContainerStats] = [:]
 
-    var memFraction: Double { memTotalBytes > 0 ? min(1, memUsedBytes / memTotalBytes) : 0 }
-    /// CPU as a 0...1 fraction of total capacity (cpuCount * 100%).
-    func cpuFraction(cpuCount: Int) -> Double {
-        let cap = Double(max(cpuCount, 1)) * 100
-        return min(1, max(0, cpuPercent / cap))
+    var cpuFraction: Double { min(1, max(0, cpuPercent / 100)) }
+    var memFraction: Double {
+        if let memPercent {
+            return min(1, max(0, memPercent / 100))
+        }
+        return memTotalBytes > 0 ? min(1, max(0, memUsedBytes / memTotalBytes)) : 0
+    }
+    var memPercentValue: Double { memPercent ?? (memFraction * 100) }
+}
+
+// MARK: - Dockhand dashboard stats
+
+struct DashboardEnvironmentStats: Decodable, Hashable, Sendable {
+    struct ContainerCounts: Decodable, Hashable, Sendable {
+        var total: Int = 0
+        var running: Int = 0
+        var stopped: Int = 0
+        var paused: Int = 0
+        var restarting: Int = 0
+        var unhealthy: Int = 0
+        var pendingUpdates: Int = 0
+
+        init(
+            total: Int = 0,
+            running: Int = 0,
+            stopped: Int = 0,
+            paused: Int = 0,
+            restarting: Int = 0,
+            unhealthy: Int = 0,
+            pendingUpdates: Int = 0
+        ) {
+            self.total = total
+            self.running = running
+            self.stopped = stopped
+            self.paused = paused
+            self.restarting = restarting
+            self.unhealthy = unhealthy
+            self.pendingUpdates = pendingUpdates
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: FlexKey.self)
+            func intv(_ ks: [String]) -> Int {
+                for k in ks {
+                    if let v = try? c.decode(Int.self, forKey: FlexKey(k)) { return v }
+                    if let d = try? c.decode(Double.self, forKey: FlexKey(k)) { return Int(d) }
+                }
+                return 0
+            }
+            total = intv(["total"])
+            running = intv(["running"])
+            stopped = intv(["stopped"])
+            paused = intv(["paused"])
+            restarting = intv(["restarting"])
+            unhealthy = intv(["unhealthy"])
+            pendingUpdates = intv(["pendingUpdates", "pending_updates"])
+        }
+    }
+
+    struct ResourceSummary: Decodable, Hashable, Sendable {
+        var total: Int = 0
+        var totalSize: Double = 0
+
+        init(total: Int = 0, totalSize: Double = 0) {
+            self.total = total
+            self.totalSize = totalSize
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: FlexKey.self)
+            total = (try? c.decode(Int.self, forKey: FlexKey("total")))
+                ?? (try? c.decode(Double.self, forKey: FlexKey("total"))).map { Int($0) }
+                ?? 0
+            totalSize = (try? c.decode(Double.self, forKey: FlexKey("totalSize")))
+                ?? (try? c.decode(Int.self, forKey: FlexKey("totalSize"))).map { Double($0) }
+                ?? 0
+        }
+    }
+
+    struct NetworkSummary: Decodable, Hashable, Sendable {
+        var total: Int = 0
+
+        init(total: Int = 0) {
+            self.total = total
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: FlexKey.self)
+            total = (try? c.decode(Int.self, forKey: FlexKey("total")))
+                ?? (try? c.decode(Double.self, forKey: FlexKey("total"))).map { Int($0) }
+                ?? 0
+        }
+    }
+
+    struct StackSummary: Decodable, Hashable, Sendable {
+        var total: Int = 0
+        var running: Int = 0
+        var stopped: Int = 0
+        var partial: Int = 0
+
+        init(total: Int = 0, running: Int = 0, stopped: Int = 0, partial: Int = 0) {
+            self.total = total
+            self.running = running
+            self.stopped = stopped
+            self.partial = partial
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: FlexKey.self)
+            func intv(_ k: String) -> Int {
+                (try? c.decode(Int.self, forKey: FlexKey(k)))
+                    ?? (try? c.decode(Double.self, forKey: FlexKey(k))).map { Int($0) }
+                    ?? 0
+            }
+            total = intv("total")
+            running = intv("running")
+            stopped = intv("stopped")
+            partial = intv("partial")
+        }
+    }
+
+    struct HostMetrics: Decodable, Hashable, Sendable {
+        var cpuPercent: Double = 0
+        var memoryPercent: Double = 0
+        var memoryTotal: Double = 0
+        var memoryUsed: Double = 0
+
+        init(cpuPercent: Double = 0, memoryPercent: Double = 0, memoryTotal: Double = 0, memoryUsed: Double = 0) {
+            self.cpuPercent = cpuPercent
+            self.memoryPercent = memoryPercent
+            self.memoryTotal = memoryTotal
+            self.memoryUsed = memoryUsed
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: FlexKey.self)
+            func dbl(_ k: String) -> Double {
+                (try? c.decode(Double.self, forKey: FlexKey(k)))
+                    ?? (try? c.decode(Int.self, forKey: FlexKey(k))).map { Double($0) }
+                    ?? 0
+            }
+            cpuPercent = dbl("cpuPercent")
+            memoryPercent = dbl("memoryPercent")
+            memoryTotal = dbl("memoryTotal")
+            memoryUsed = dbl("memoryUsed")
+        }
+    }
+
+    var id: String
+    var name: String = ""
+    var online: Bool = true
+    var containers: ContainerCounts = .init()
+    var images: ResourceSummary = .init()
+    var volumes: ResourceSummary = .init()
+    var networks: NetworkSummary = .init()
+    var stacks: StackSummary = .init()
+    var containersSize: Double = 0
+    var buildCacheSize: Double = 0
+    var metrics: HostMetrics = .init()
+
+    init(
+        id: String,
+        name: String = "",
+        online: Bool = true,
+        containers: ContainerCounts = .init(),
+        images: ResourceSummary = .init(),
+        volumes: ResourceSummary = .init(),
+        networks: NetworkSummary = .init(),
+        stacks: StackSummary = .init(),
+        containersSize: Double = 0,
+        buildCacheSize: Double = 0,
+        metrics: HostMetrics = .init()
+    ) {
+        self.id = id
+        self.name = name
+        self.online = online
+        self.containers = containers
+        self.images = images
+        self.volumes = volumes
+        self.networks = networks
+        self.stacks = stacks
+        self.containersSize = containersSize
+        self.buildCacheSize = buildCacheSize
+        self.metrics = metrics
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: FlexKey.self)
+        if let s = try? c.decode(String.self, forKey: FlexKey("id")) {
+            id = s
+        } else if let i = try? c.decode(Int.self, forKey: FlexKey("id")) {
+            id = String(i)
+        } else {
+            id = ""
+        }
+        name = (try? c.decode(String.self, forKey: FlexKey("name"))) ?? ""
+        online = (try? c.decode(Bool.self, forKey: FlexKey("online"))) ?? true
+        containers = (try? c.decode(ContainerCounts.self, forKey: FlexKey("containers"))) ?? .init()
+        images = (try? c.decode(ResourceSummary.self, forKey: FlexKey("images"))) ?? .init()
+        volumes = (try? c.decode(ResourceSummary.self, forKey: FlexKey("volumes"))) ?? .init()
+        networks = (try? c.decode(NetworkSummary.self, forKey: FlexKey("networks"))) ?? .init()
+        stacks = (try? c.decode(StackSummary.self, forKey: FlexKey("stacks"))) ?? .init()
+        containersSize = (try? c.decode(Double.self, forKey: FlexKey("containersSize")))
+            ?? (try? c.decode(Int.self, forKey: FlexKey("containersSize"))).map { Double($0) }
+            ?? 0
+        buildCacheSize = (try? c.decode(Double.self, forKey: FlexKey("buildCacheSize")))
+            ?? (try? c.decode(Int.self, forKey: FlexKey("buildCacheSize"))).map { Double($0) }
+            ?? 0
+        metrics = (try? c.decode(HostMetrics.self, forKey: FlexKey("metrics"))) ?? .init()
     }
 }
 
@@ -932,6 +1251,10 @@ enum Format {
         var v = max(0, value), i = 0
         while v >= 1024 && i < units.count - 1 { v /= 1024; i += 1 }
         return String(format: i == 0 ? "%.0f %@" : "%.1f %@", v, units[i])
+    }
+
+    static func bytesPerSecond(_ value: Double) -> String {
+        "\(bytes(value))/s"
     }
 
     static func percent(_ fraction: Double) -> String {

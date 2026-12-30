@@ -6,6 +6,7 @@ import UIKit
 final class ContainerDetailModel {
     var container: DockerContainer
     var stats: ContainerStats?
+    var ioRates: ContainerIORates = .init()
     var inspect: ContainerInspect?
     var cpuHistory: [Double] = []
     var memHistory: [Double] = []
@@ -16,6 +17,8 @@ final class ContainerDetailModel {
     var isLoadingInspect = false
 
     private var pollTask: Task<Void, Never>?
+    private var previousStats: ContainerStats?
+    private var previousStatsAt: Date?
 
     init(container: DockerContainer) {
         self.container = container
@@ -24,9 +27,35 @@ final class ContainerDetailModel {
     func startPolling(_ client: any ContainerBackend, intervalSeconds: Double) {
         stopPolling()
         let id = container.id
+        let short = String(id.prefix(12))
+        let displayName = container.displayName.lowercased()
         pollTask = Task {
             while !Task.isCancelled {
-                if let s = try? await client.stats(for: id) {
+                var fetched: ContainerStats?
+                if let all = try? await client.containerStatsAll(), !all.isEmpty {
+                    fetched = all.first(where: { stat in
+                        if !stat.containerID.isEmpty {
+                            if stat.containerID == id || stat.containerID.hasPrefix(short) || id.hasPrefix(String(stat.containerID.prefix(12))) {
+                                return true
+                            }
+                        }
+                        if let name = stat.name {
+                            let clean = name.hasPrefix("/") ? String(name.dropFirst()) : name
+                            return clean.lowercased() == displayName
+                        }
+                        return false
+                    })
+                }
+                if fetched == nil {
+                    fetched = try? await client.stats(for: id)
+                }
+                if let s = fetched {
+                    let now = Date()
+                    if let prev = self.previousStats, let prevAt = self.previousStatsAt {
+                        self.ioRates = ContainerIORates.diff(from: prev, to: s, elapsed: now.timeIntervalSince(prevAt))
+                    }
+                    self.previousStats = s
+                    self.previousStatsAt = now
                     self.stats = s
                     self.cpuHistory.append(min(1, s.cpuPercent / 100))
                     self.memHistory.append(s.memPercent)
@@ -41,6 +70,7 @@ final class ContainerDetailModel {
     func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        previousStatsAt = nil
     }
 
     func loadInspect(_ client: any ContainerBackend) async {
@@ -363,23 +393,123 @@ struct ContainerDetailView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("MEMORY")
+                        HStack(spacing: 6) {
+                            Text("MEMORY")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .tracking(1.1)
+                                .foregroundStyle(.secondary)
+                            if stats.isNearMemoryLimit {
+                                Pill(text: "Near Limit", tint: Theme.Color.error)
+                            }
+                        }
+                        Spacer()
+                        if model.memHistory.count >= 2 {
+                            Sparkline(
+                                samples: model.memHistory,
+                                tint: stats.isNearMemoryLimit ? Theme.Color.error : Theme.Color.indigo
+                            )
+                            .frame(width: 72, height: 18)
+                        }
+                        Text("\(Format.bytes(stats.memUsageBytes)) / \(Format.bytes(stats.memLimitBytes)) (\(Format.cpu(stats.memoryPercentValue)))")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(stats.isNearMemoryLimit ? Theme.Color.error : .secondary)
+                    }
+                    UsageBar(
+                        fraction: stats.memPercent,
+                        tint: stats.isNearMemoryLimit ? Theme.Color.error : Theme.Color.indigo
+                    )
+                }
+
+                if stats.hasNetworkIO {
+                    HairlineDivider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("NETWORK I/O")
                             .font(.system(size: 10.5, weight: .bold))
                             .tracking(1.1)
                             .foregroundStyle(.secondary)
-                        Spacer()
-                        if model.memHistory.count >= 2 {
-                            Sparkline(samples: model.memHistory, tint: Theme.Color.indigo)
-                                .frame(width: 72, height: 18)
+                        HStack(spacing: Theme.Spacing.md) {
+                            ioMetric(
+                                label: "Rx",
+                                systemImage: "arrow.down",
+                                total: stats.networkRxBytes,
+                                rate: model.ioRates.netRxBytesPerSec,
+                                tint: Theme.Color.running
+                            )
+                            ioMetric(
+                                label: "Tx",
+                                systemImage: "arrow.up",
+                                total: stats.networkTxBytes,
+                                rate: model.ioRates.netTxBytesPerSec,
+                                tint: Theme.Color.accent
+                            )
                         }
-                        Text("\(Format.bytes(stats.memUsageBytes)) / \(Format.bytes(stats.memLimitBytes))")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
                     }
-                    UsageBar(fraction: stats.memPercent, tint: Theme.Color.indigo)
+                }
+
+                if stats.hasBlockIO {
+                    HairlineDivider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("BLOCK I/O")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .tracking(1.1)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: Theme.Spacing.md) {
+                            ioMetric(
+                                label: "Read",
+                                systemImage: "arrow.down.doc",
+                                total: stats.blockReadBytes,
+                                rate: model.ioRates.blockReadBytesPerSec,
+                                tint: Theme.Color.indigo
+                            )
+                            ioMetric(
+                                label: "Write",
+                                systemImage: "arrow.up.doc",
+                                total: stats.blockWriteBytes,
+                                rate: model.ioRates.blockWriteBytesPerSec,
+                                tint: Theme.Color.paused
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private func ioMetric(
+        label: String,
+        systemImage: String,
+        total: Double?,
+        rate: Double?,
+        tint: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(tint)
+                Text(label)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            if let rate {
+                Text(Format.bytesPerSecond(rate))
+                    .font(.subheadline.monospaced().weight(.bold))
+                    .foregroundStyle(.primary)
+                if let total {
+                    Text("\(Format.bytes(total)) total")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.tertiary)
+                }
+            } else if let total {
+                Text(Format.bytes(total))
+                    .font(.subheadline.monospaced().weight(.bold))
+                    .foregroundStyle(.primary)
+                Text("cumulative")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Quick 5-up Action Bar (matches detail.png)

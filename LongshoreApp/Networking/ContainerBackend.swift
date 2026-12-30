@@ -101,6 +101,8 @@ protocol ContainerBackend: AnyObject, Sendable {
     func saveStackCompose(name: String, yaml: String) async throws
 
     // Metrics
+    func dashboardStats() async throws -> DashboardEnvironmentStats?
+    func containerStatsAll() async throws -> [ContainerStats]
     func hostUsage(running: [String]) async throws -> HostUsage
 
     // Updates
@@ -114,14 +116,20 @@ protocol ContainerBackend: AnyObject, Sendable {
 }
 
 extension ContainerBackend {
+    func dashboardStats() async throws -> DashboardEnvironmentStats? { nil }
+    func containerStatsAll() async throws -> [ContainerStats] { [] }
+
     /// Aggregates CPU% and memory from per-container stats with bounded
     /// concurrency (at most 6 in-flight requests) so large hosts don't stall.
+    /// Used by Portainer and Docker Engine backends (Dockhand overrides this
+    /// with `/api/dashboard/stats` + `/api/containers/stats`).
     func hostUsage(running: [String]) async throws -> HostUsage {
         if isDemo {
             return SampleData.hostUsage(for: environmentID)
         }
         var cpu = 0.0, memUsed = 0.0, memTotal = 0.0
         var perCPU: [String: Double] = [:]
+        var perStats: [String: ContainerStats] = [:]
         let maxConcurrent = 6
 
         await withTaskGroup(of: (String, ContainerStats?).self) { group in
@@ -139,6 +147,7 @@ extension ContainerBackend {
                     memUsed += stats.memUsageBytes
                     memTotal = max(memTotal, stats.memLimitBytes)
                     perCPU[id] = stats.cpuPercent
+                    perStats[id] = stats
                 }
                 if index < running.count {
                     let nextID = running[index]
@@ -147,7 +156,16 @@ extension ContainerBackend {
                 }
             }
         }
-        return HostUsage(cpuPercent: cpu, memUsedBytes: memUsed, memTotalBytes: memTotal, perContainerCPU: perCPU)
+        let cores = cpu > 0 ? Double(max((try? await systemInfo().cpuCount) ?? 1, 1)) : 1.0
+        let normalizedCPU = cpu / cores
+        return HostUsage(
+            cpuPercent: normalizedCPU,
+            memPercent: nil,
+            memUsedBytes: memUsed,
+            memTotalBytes: memTotal,
+            perContainerCPU: perCPU,
+            perContainerStats: perStats
+        )
     }
 }
 

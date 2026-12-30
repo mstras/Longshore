@@ -53,16 +53,18 @@ enum SampleData {
         switch envID {
         case "2":
             return HostUsage(
-                cpuPercent: 44,
+                cpuPercent: 11.0,
+                memPercent: 29.4,
                 memUsedBytes: 9.4 * 1_073_741_824,
                 memTotalBytes: 32 * 1_073_741_824,
-                perContainerCPU: ["nas-jellyfin": 18.4, "nas-immich": 14.2, "nas-smb": 2.1, "nas-syncthing": 9.3]
+                perContainerCPU: ["nas-jellyfin": 4.6, "nas-immich": 3.5, "nas-smb": 0.5, "nas-syncthing": 2.4]
             )
         case "3":
-            return HostUsage(cpuPercent: 0, memUsedBytes: 0, memTotalBytes: 4 * 1_073_741_824, perContainerCPU: [:])
+            return HostUsage(cpuPercent: 0, memPercent: 0, memUsedBytes: 0, memTotalBytes: 4 * 1_073_741_824, perContainerCPU: [:])
         default:
             return HostUsage(
-                cpuPercent: 144, // 18% of 8 cores
+                cpuPercent: 18.0,
+                memPercent: 39.0,
                 memUsedBytes: 6.24 * 1_073_741_824,
                 memTotalBytes: 16 * 1_073_741_824,
                 perContainerCPU: [
@@ -78,6 +80,122 @@ enum SampleData {
                 ]
             )
         }
+    }
+
+    static func dashboardStats(for envID: String) -> DashboardEnvironmentStats {
+        switch envID {
+        case "2":
+            let cpu = max(1.0, 11.0 + Double.random(in: -2.2...2.8))
+            let memTotal = 32.0 * 1_073_741_824.0
+            let memPct = max(5.0, 29.4 + Double.random(in: -1.1...1.4))
+            return DashboardEnvironmentStats(
+                id: "2",
+                name: "NAS",
+                online: true,
+                containers: .init(total: 5, running: 4, stopped: 1, paused: 0, restarting: 0, unhealthy: 0, pendingUpdates: 1),
+                images: .init(total: 11, totalSize: 6.8 * 1_073_741_824.0),
+                volumes: .init(total: 6, totalSize: 14.2 * 1_073_741_824.0),
+                networks: .init(total: 3),
+                stacks: .init(total: 4, running: 3, stopped: 0, partial: 1),
+                containersSize: 420_000_000,
+                buildCacheSize: 185_000_000,
+                metrics: .init(cpuPercent: cpu, memoryPercent: memPct, memoryTotal: memTotal, memoryUsed: memTotal * (memPct / 100.0))
+            )
+        case "3":
+            return DashboardEnvironmentStats(
+                id: "3",
+                name: "Pi",
+                online: false,
+                containers: .init(total: 2, running: 0, stopped: 2, paused: 0, restarting: 0, unhealthy: 0, pendingUpdates: 0),
+                images: .init(total: 5, totalSize: 1.4 * 1_073_741_824.0),
+                volumes: .init(total: 2, totalSize: 310_000_000),
+                networks: .init(total: 2),
+                stacks: .init(total: 1, running: 0, stopped: 1, partial: 0),
+                containersSize: 0,
+                buildCacheSize: 0,
+                metrics: .init(cpuPercent: 0, memoryPercent: 0, memoryTotal: 4.0 * 1_073_741_824.0, memoryUsed: 0)
+            )
+        default:
+            let cpu = max(1.0, 18.0 + Double.random(in: -3.5...4.2))
+            let memTotal = 16.0 * 1_073_741_824.0
+            let memPct = max(8.0, 39.0 + Double.random(in: -1.4...1.8))
+            return DashboardEnvironmentStats(
+                id: "1",
+                name: "Local",
+                online: true,
+                containers: .init(total: 12, running: 9, stopped: 3, paused: 0, restarting: 0, unhealthy: 0, pendingUpdates: 2),
+                images: .init(total: 24, totalSize: 9.6 * 1_073_741_824.0),
+                volumes: .init(total: 5, totalSize: 4.8 * 1_073_741_824.0),
+                networks: .init(total: 4),
+                stacks: .init(total: 6, running: 5, stopped: 0, partial: 1),
+                containersSize: 780_000_000,
+                buildCacheSize: 1.2 * 1_073_741_824.0,
+                metrics: .init(cpuPercent: cpu, memoryPercent: memPct, memoryTotal: memTotal, memoryUsed: memTotal * (memPct / 100.0))
+            )
+        }
+    }
+
+    static func containerStatsAll(for envID: String) -> [ContainerStats] {
+        let tick = max(1.0, Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 86_400))
+        if envID == "3" { return [] }
+        if envID == "2" {
+            let limit = 32.0 * 1_073_741_824.0
+            return [
+                ContainerStats(containerID: "nas-jellyfin", name: "jellyfin", stack: "media",
+                               cpuPercent: max(0.5, 4.6 + Double.random(in: -1.0...1.6)),
+                               memUsageBytes: 3.1 * 1_073_741_824.0, memLimitBytes: limit, memoryPercentRaw: 9.7,
+                               networkRxBytes: tick * 92_000, networkTxBytes: tick * 480_000,
+                               blockReadBytes: tick * 210_000, blockWriteBytes: tick * 18_000),
+                ContainerStats(containerID: "nas-immich", name: "immich", stack: "photos",
+                               cpuPercent: max(0.4, 3.5 + Double.random(in: -0.8...1.2)),
+                               memUsageBytes: 4.2 * 1_073_741_824.0, memLimitBytes: limit, memoryPercentRaw: 13.1,
+                               networkRxBytes: tick * 64_000, networkTxBytes: tick * 125_000,
+                               blockReadBytes: tick * 145_000, blockWriteBytes: tick * 84_000),
+                ContainerStats(containerID: "nas-syncthing", name: "syncthing", stack: "sync",
+                               cpuPercent: max(0.2, 2.4 + Double.random(in: -0.5...0.7)),
+                               memUsageBytes: 620_000_000, memLimitBytes: limit, memoryPercentRaw: 1.8,
+                               networkRxBytes: tick * 41_000, networkTxBytes: tick * 39_000,
+                               blockReadBytes: tick * 22_000, blockWriteBytes: tick * 31_000),
+                ContainerStats(containerID: "nas-smb", name: "samba", stack: "backup",
+                               cpuPercent: max(0.1, 0.5 + Double.random(in: -0.2...0.3)),
+                               memUsageBytes: 190_000_000, memLimitBytes: limit, memoryPercentRaw: 0.6,
+                               networkRxBytes: tick * 15_000, networkTxBytes: tick * 28_000,
+                               blockReadBytes: tick * 12_000, blockWriteBytes: tick * 9_000)
+            ]
+        }
+        let hostLimit = 16.0 * 1_073_741_824.0
+        return [
+            ContainerStats(containerID: "a1b2c3", name: "ocis", stack: "owncloud",
+                           cpuPercent: max(0.5, 4.2 + Double.random(in: -1.1...1.5)),
+                           memUsageBytes: 1.9 * 1_073_741_824.0, memLimitBytes: 2.0 * 1_073_741_824.0, memoryPercentRaw: 95.0,
+                           networkRxBytes: tick * 48_000, networkTxBytes: tick * 74_000,
+                           blockReadBytes: tick * 36_000, blockWriteBytes: tick * 19_000),
+            ContainerStats(containerID: "99aa11", name: "notesnook-sync", stack: "notesnook",
+                           cpuPercent: max(0.4, 3.5 + Double.random(in: -0.9...1.2)),
+                           memUsageBytes: 640_000_000, memLimitBytes: hostLimit, memoryPercentRaw: 3.7,
+                           networkRxBytes: tick * 31_000, networkTxBytes: tick * 44_000,
+                           blockReadBytes: tick * 14_000, blockWriteBytes: tick * 27_000),
+            ContainerStats(containerID: "55dd66", name: "postgres", stack: "data",
+                           cpuPercent: max(0.3, 3.1 + Double.random(in: -0.7...1.0)),
+                           memUsageBytes: 1.4 * 1_073_741_824.0, memLimitBytes: hostLimit, memoryPercentRaw: 8.8,
+                           networkRxBytes: tick * 29_000, networkTxBytes: tick * 26_000,
+                           blockReadBytes: tick * 62_000, blockWriteBytes: tick * 54_000),
+            ContainerStats(containerID: "77bb22", name: "minio", stack: "notesnook",
+                           cpuPercent: max(0.2, 2.4 + Double.random(in: -0.6...0.8)),
+                           memUsageBytes: 890_000_000, memLimitBytes: hostLimit, memoryPercentRaw: 5.2,
+                           networkRxBytes: tick * 52_000, networkTxBytes: tick * 61_000,
+                           blockReadBytes: tick * 44_000, blockWriteBytes: tick * 38_000),
+            ContainerStats(containerID: "33cc44", name: "traefik", stack: "edge",
+                           cpuPercent: max(0.2, 1.9 + Double.random(in: -0.4...0.7)),
+                           memUsageBytes: 210_000_000, memLimitBytes: hostLimit, memoryPercentRaw: 1.2,
+                           networkRxBytes: tick * 88_000, networkTxBytes: tick * 91_000,
+                           blockReadBytes: tick * 2_000, blockWriteBytes: tick * 4_500),
+            ContainerStats(containerID: "d4e5f6", name: "mongodb", stack: "notesnook",
+                           cpuPercent: max(0.1, 1.8 + Double.random(in: -0.4...0.6)),
+                           memUsageBytes: 1.1 * 1_073_741_824.0, memLimitBytes: hostLimit, memoryPercentRaw: 6.9,
+                           networkRxBytes: tick * 19_000, networkTxBytes: tick * 22_000,
+                           blockReadBytes: tick * 28_000, blockWriteBytes: tick * 33_000)
+        ]
     }
 
     static let containers: [DockerContainer] = [
@@ -270,11 +388,22 @@ enum SampleData {
     }
 
     static func randomStats(for id: String = "") -> ContainerStats {
+        let tick = max(1.0, Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 86_400))
         let baseCPU = id == "a1b2c3" ? Double.random(in: 2.8...7.4) : Double.random(in: 0.5...24.0)
+        let usage = Double.random(in: 280...348) * 1_000_000
+        let limit = 2.0 * 1_024 * 1_024 * 1_024
         return ContainerStats(
+            containerID: id,
             cpuPercent: baseCPU,
-            memUsageBytes: Double.random(in: 280...348) * 1_000_000,
-            memLimitBytes: 2 * 1024 * 1024 * 1024
+            memUsageBytes: usage,
+            memoryRawBytes: usage + 24_000_000,
+            memoryCacheBytes: 24_000_000,
+            memLimitBytes: limit,
+            memoryPercentRaw: (usage / limit) * 100.0,
+            networkRxBytes: tick * 42_000,
+            networkTxBytes: tick * 61_000,
+            blockReadBytes: tick * 28_000,
+            blockWriteBytes: tick * 14_000
         )
     }
 
