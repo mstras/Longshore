@@ -19,57 +19,73 @@ final class DashboardModel {
     var memHistory: [Double] = []
 
     var isLoading = false
+    var isMeasuringHost = false
     var isPolling = false
     var errorMessage: String?
 
     private var lastStatsTimestamp: Date?
     private var pollTask: Task<Void, Never>?
+    private var streamTask: Task<Void, Never>?
     private var activePollKey: String?
 
-    func load(_ client: any ContainerBackend) async {
-        isLoading = true
+    func load(
+        _ client: any ContainerBackend,
+        onUpdate: (@MainActor () -> Void)? = nil
+    ) async {
         errorMessage = nil
 
-        async let dashTask = client.dashboardStats()
-        async let contsTask = client.containers()
-        async let allStatsTask = client.containerStatsAll()
-
-        let dash = try? await dashTask
-
-        if let dash {
-            // Dockhand fast path: single /api/dashboard/stats call + bulk
-            // /api/containers/stats. No /api/system/info or per-container stats loop.
+        if client.supportsDashboardStatsStream {
+            // Dockhand SSE path: paint container counts & Top 5 immediately while
+            // the SSE stream resolves host CPU/mem without blocking on all 9 hosts.
+            streamTask?.cancel()
+            streamTask = nil
             self.info = nil
+            isLoading = containers.isEmpty
+            isMeasuringHost = (usage == nil)
+
+            streamTask = Task { [weak self] in
+                await self?.consumeDashboardStream(
+                    client,
+                    stopAfterCurrentEnvMetrics: false,
+                    onUpdate: onUpdate
+                )
+            }
+
+            async let contsTask = client.containers()
+            async let allStatsTask = client.containerStatsAll()
             do {
                 self.containers = try await contsTask
             } catch {
                 self.errorMessage = error.localizedDescription
             }
             let allStats = (try? await allStatsTask) ?? []
-            applyDockhandMetrics(dash: dash, allStats: allStats)
-        } else {
-            // Portainer / Docker Engine fallback path.
-            self.dashboardStats = nil
-            _ = try? await allStatsTask
-            async let infoResult = client.systemInfo()
-            async let stacksResult = client.stacks()
-            async let imagesResult = client.images()
-            do {
-                let conts = try await contsTask
-                self.containers = conts
-                self.info = try? await infoResult
-                self.stacks = (try? await stacksResult) ?? []
-                self.images = (try? await imagesResult) ?? []
-                let runningIDs = conts.filter { $0.state.isRunning }.map(\.id)
-                if let host = try? await client.hostUsage(running: runningIDs) {
-                    applyFallbackUsage(host)
-                }
-            } catch {
-                errorMessage = error.localizedDescription
-                _ = try? await infoResult
-                _ = try? await stacksResult
-                _ = try? await imagesResult
+            applyContainerStats(allStats)
+            isLoading = false
+            return
+        }
+
+        // Portainer / Docker Engine fallback path.
+        isLoading = true
+        self.dashboardStats = nil
+        async let contsTask = client.containers()
+        async let infoResult = client.systemInfo()
+        async let stacksResult = client.stacks()
+        async let imagesResult = client.images()
+        do {
+            let conts = try await contsTask
+            self.containers = conts
+            self.info = try? await infoResult
+            self.stacks = (try? await stacksResult) ?? []
+            self.images = (try? await imagesResult) ?? []
+            let runningIDs = conts.filter { $0.state.isRunning }.map(\.id)
+            if let host = try? await client.hostUsage(running: runningIDs) {
+                applyFallbackUsage(host)
             }
+        } catch {
+            errorMessage = error.localizedDescription
+            _ = try? await infoResult
+            _ = try? await stacksResult
+            _ = try? await imagesResult
         }
         isLoading = false
     }
@@ -80,8 +96,11 @@ final class DashboardModel {
         intervalSeconds: Double = 3.0,
         onUpdate: (@MainActor () -> Void)? = nil
     ) {
-        stopPolling()
+        pollTask?.cancel()
+        pollTask = nil
         if activePollKey != key {
+            streamTask?.cancel()
+            streamTask = nil
             resetLiveSeries()
             activePollKey = key
         }
@@ -89,20 +108,25 @@ final class DashboardModel {
         let sleepSeconds = max(2.0, intervalSeconds)
 
         pollTask = Task { [weak self] in
+            if let initialStream = self?.streamTask {
+                await initialStream.value
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(sleepSeconds))
                 guard !Task.isCancelled, let self else { break }
 
-                async let dashTask = client.dashboardStats()
-                async let allStatsTask = client.containerStatsAll()
-
-                if let dash = try? await dashTask {
+                if client.supportsDashboardStatsStream {
+                    async let allStatsTask = client.containerStatsAll()
+                    await self.consumeDashboardStream(
+                        client,
+                        stopAfterCurrentEnvMetrics: true,
+                        onUpdate: onUpdate
+                    )
                     let allStats = (try? await allStatsTask) ?? []
                     guard !Task.isCancelled else { break }
-                    self.applyDockhandMetrics(dash: dash, allStats: allStats)
+                    self.applyContainerStats(allStats)
                     onUpdate?()
                 } else if self.dashboardStats == nil && self.containers.count <= 12 {
-                    _ = try? await allStatsTask
                     let runningIDs = self.containers.filter { $0.state.isRunning }.map(\.id)
                     if let host = try? await client.hostUsage(running: runningIDs), !Task.isCancelled {
                         self.applyFallbackUsage(host)
@@ -117,11 +141,16 @@ final class DashboardModel {
     func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        streamTask?.cancel()
+        streamTask = nil
         isPolling = false
+        isMeasuringHost = false
     }
 
     private func resetLiveSeries() {
         dashboardStats = nil
+        usage = nil
+        isMeasuringHost = false
         containerStats = []
         containerStatsByID = [:]
         containerStatsByName = [:]
@@ -131,7 +160,55 @@ final class DashboardModel {
         lastStatsTimestamp = nil
     }
 
-    private func applyDockhandMetrics(dash: DashboardEnvironmentStats, allStats: [ContainerStats]) {
+    private func consumeDashboardStream(
+        _ client: any ContainerBackend,
+        stopAfterCurrentEnvMetrics: Bool,
+        onUpdate: (@MainActor () -> Void)?
+    ) async {
+        let targetID = client.environmentID
+        var receivedTarget = false
+        var receivedMetrics = false
+
+        if let stream = client.dashboardStatsStream() {
+            do {
+                for try await entry in stream {
+                    guard !Task.isCancelled else { return }
+                    let matches = entry.id == targetID || (targetID.isEmpty && !receivedTarget)
+                    if matches {
+                        receivedTarget = true
+                        if entry.hasMetrics || !entry.online {
+                            receivedMetrics = true
+                        }
+                        applyDashboardStats(entry)
+                        onUpdate?()
+                        if stopAfterCurrentEnvMetrics && receivedMetrics {
+                            break
+                        }
+                    }
+                }
+            } catch {
+                if Task.isCancelled { return }
+                if !receivedMetrics, let dash = try? await client.dashboardStats(), !Task.isCancelled {
+                    applyDashboardStats(dash)
+                    onUpdate?()
+                    receivedMetrics = true
+                }
+            }
+        }
+
+        if !Task.isCancelled && !receivedMetrics {
+            if let dash = try? await client.dashboardStats(), !Task.isCancelled {
+                applyDashboardStats(dash)
+                onUpdate?()
+            }
+        }
+
+        if !Task.isCancelled {
+            isMeasuringHost = false
+        }
+    }
+
+    private func applyContainerStats(_ allStats: [ContainerStats]) {
         let now = Date()
         if let prevTime = lastStatsTimestamp {
             let elapsed = now.timeIntervalSince(prevTime)
@@ -160,22 +237,35 @@ final class DashboardModel {
             }
         }
 
-        self.dashboardStats = dash
         self.containerStats = allStats
         self.containerStatsByID = byID
         self.containerStatsByName = byName
         self.lastStatsTimestamp = now
 
-        let host = HostUsage(
-            cpuPercent: dash.metrics.cpuPercent,
-            memPercent: dash.metrics.memoryPercent,
-            memUsedBytes: dash.metrics.memoryUsed,
-            memTotalBytes: dash.metrics.memoryTotal,
-            perContainerCPU: perCPU,
-            perContainerStats: byID
-        )
-        self.usage = host
-        appendHistory(cpu: host.cpuFraction, mem: host.memFraction)
+        if var current = self.usage {
+            current.perContainerCPU = perCPU
+            current.perContainerStats = byID
+            self.usage = current
+        }
+    }
+
+    private func applyDashboardStats(_ dash: DashboardEnvironmentStats) {
+        self.dashboardStats = dash
+        if dash.hasMetrics {
+            let host = HostUsage(
+                cpuPercent: dash.metrics.cpuPercent,
+                memPercent: dash.metrics.memoryPercent,
+                memUsedBytes: dash.metrics.memoryUsed,
+                memTotalBytes: dash.metrics.memoryTotal,
+                perContainerCPU: usage?.perContainerCPU ?? [:],
+                perContainerStats: containerStatsByID
+            )
+            self.usage = host
+            appendHistory(cpu: host.cpuFraction, mem: host.memFraction)
+            self.isMeasuringHost = false
+        } else if !dash.online {
+            self.isMeasuringHost = false
+        }
     }
 
     private func applyFallbackUsage(_ host: HostUsage) {
@@ -370,6 +460,8 @@ struct DashboardView: View {
                         regularTopGrid
                     } else if let usage = model.usage, usage.memTotalBytes > 0 || usage.cpuPercent > 0 {
                         usageCard(usage)
+                    } else if model.isMeasuringHost && !model.isOffline {
+                        measuringUsageCard
                     }
 
                     kpiStrip
@@ -445,7 +537,7 @@ struct DashboardView: View {
                 Task { await reload() }
             }
             .overlay {
-                if model.isLoading && model.containers.isEmpty && model.dashboardStats == nil && model.errorMessage == nil {
+                if model.isLoading && model.containers.isEmpty && model.dashboardStats == nil && !model.isMeasuringHost && model.errorMessage == nil {
                     ProgressView()
                 }
             }
@@ -455,6 +547,7 @@ struct DashboardView: View {
     @ViewBuilder
     private var regularTopGrid: some View {
         let hasUsage = model.usage.map { $0.memTotalBytes > 0 || $0.cpuPercent > 0 } ?? false
+        let showMeasuring = !hasUsage && model.isMeasuringHost && !model.isOffline
         let hasInfo = model.info.map { $0.dockerVersion != nil || $0.memTotalBytes > 0 } ?? false
         let hasStorage = model.hasStorageSummary
 
@@ -474,8 +567,18 @@ struct DashboardView: View {
                 usageCard(usage)
                 storageCard(dash)
             }
+        } else if showMeasuring && hasStorage, let dash = model.dashboardStats {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 340), spacing: Theme.Spacing.lg)],
+                spacing: Theme.Spacing.lg
+            ) {
+                measuringUsageCard
+                storageCard(dash)
+            }
         } else if let usage = model.usage, hasUsage {
             usageCard(usage)
+        } else if showMeasuring {
+            measuringUsageCard
         } else if let info = model.info, hasInfo {
             systemCard(info)
         } else if let dash = model.dashboardStats, hasStorage {
@@ -532,6 +635,43 @@ struct DashboardView: View {
                 .buttonStyle(.bordered)
                 .tint(Theme.Color.error)
                 .controlSize(.mini)
+            }
+        }
+    }
+
+    private var measuringUsageCard: some View {
+        Card(padding: Theme.Spacing.lg) {
+            VStack(spacing: Theme.Spacing.md) {
+                HStack(spacing: Theme.Spacing.md) {
+                    Spacer(minLength: 0)
+                    UsageRing(
+                        fraction: 0,
+                        label: "CPU",
+                        value: "—",
+                        subtitle: "measuring…",
+                        tint: Theme.Color.accent.opacity(0.45),
+                        size: isRegularWidth ? 120 : 104
+                    )
+                    Spacer(minLength: 0)
+                    UsageRing(
+                        fraction: 0,
+                        label: "Memory",
+                        value: "—",
+                        subtitle: "measuring…",
+                        tint: Theme.Color.indigo.opacity(0.45),
+                        size: isRegularWidth ? 120 : 104
+                    )
+                    Spacer(minLength: 0)
+                }
+
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.secondary)
+                    Text("Measuring host metrics…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -979,7 +1119,9 @@ struct DashboardView: View {
 
     private func reload() async {
         guard let client = appState.client else { return }
-        await model.load(client)
+        await model.load(client) {
+            publishWidgetSnapshot()
+        }
         publishWidgetSnapshot()
     }
 

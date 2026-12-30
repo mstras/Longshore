@@ -101,6 +101,8 @@ protocol ContainerBackend: AnyObject, Sendable {
     func saveStackCompose(name: String, yaml: String) async throws
 
     // Metrics
+    var supportsDashboardStatsStream: Bool { get }
+    func dashboardStatsStream() -> AsyncThrowingStream<DashboardEnvironmentStats, Error>?
     func dashboardStats() async throws -> DashboardEnvironmentStats?
     func containerStatsAll() async throws -> [ContainerStats]
     func hostUsage(running: [String]) async throws -> HostUsage
@@ -116,6 +118,8 @@ protocol ContainerBackend: AnyObject, Sendable {
 }
 
 extension ContainerBackend {
+    var supportsDashboardStatsStream: Bool { false }
+    func dashboardStatsStream() -> AsyncThrowingStream<DashboardEnvironmentStats, Error>? { nil }
     func dashboardStats() async throws -> DashboardEnvironmentStats? { nil }
     func containerStatsAll() async throws -> [ContainerStats] { [] }
 

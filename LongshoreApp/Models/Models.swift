@@ -946,6 +946,12 @@ struct DashboardEnvironmentStats: Decodable, Hashable, Sendable {
     var buildCacheSize: Double = 0
     var metrics: HostMetrics = .init()
 
+    /// True once real host metrics have landed (distinguishes early stub
+    /// events from measured CPU/memory samples).
+    var hasMetrics: Bool {
+        metrics.memoryTotal > 0 || metrics.memoryUsed > 0 || metrics.cpuPercent > 0 || metrics.memoryPercent > 0
+    }
+
     init(
         id: String,
         name: String = "",

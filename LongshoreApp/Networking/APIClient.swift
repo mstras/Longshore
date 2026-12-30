@@ -68,6 +68,7 @@ struct Endpoint {
     }
 
     static func dashboardStats() -> Endpoint { .init(path: "/api/dashboard/stats", method: "GET") }
+    static func dashboardStatsStream() -> Endpoint { .init(path: "/api/dashboard/stats/stream", method: "GET") }
     static func containerStatsAll(_ e: String) -> Endpoint { .init(path: "/api/containers/stats", method: "GET", query: env(e)) }
 
     static func checkUpdates(_ e: String) -> Endpoint { .init(path: "/api/containers/check-updates", method: "POST", query: env(e)) }
@@ -152,7 +153,12 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
 
     // MARK: Request building
 
-    private func makeRequest(_ endpoint: Endpoint, body: Data? = nil, timeout: TimeInterval? = nil) throws -> URLRequest {
+    private func makeRequest(
+        _ endpoint: Endpoint,
+        body: Data? = nil,
+        timeout: TimeInterval? = nil,
+        accept: String = "application/json"
+    ) throws -> URLRequest {
         guard let base = server.baseURL,
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
             throw APIError.invalidURL
@@ -168,7 +174,7 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
         req.httpShouldHandleCookies = true
         req.cachePolicy = .reloadIgnoringLocalCacheData
         if let timeout { req.timeoutInterval = timeout }
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(accept, forHTTPHeaderField: "Accept")
         if let token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -476,6 +482,209 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
     }
 
     // MARK: Metrics
+
+    var supportsDashboardStatsStream: Bool { true }
+
+    /// Streams per-environment stats from Dockhand's SSE endpoint
+    /// `GET /api/dashboard/stats/stream` (always sending `Accept: text/event-stream`
+    /// so the server streams progressively rather than collecting all hosts first).
+    func dashboardStatsStream() -> AsyncThrowingStream<DashboardEnvironmentStats, Error>? {
+        AsyncThrowingStream { continuation in
+            let readerTask = Task {
+                let timeoutTask = Task {
+                    try? await Task.sleep(for: .seconds(30))
+                    guard !Task.isCancelled else { return }
+                    continuation.finish(throwing: APIError.transport("Dashboard stats stream timed out."))
+                }
+                defer { timeoutTask.cancel() }
+
+                do {
+                    if self.isDemo {
+                        try await Task.sleep(for: .milliseconds(150))
+                        guard !Task.isCancelled else {
+                            continuation.finish()
+                            return
+                        }
+                        continuation.yield(SampleData.dashboardStats(for: self.environmentID))
+                        continuation.finish()
+                        return
+                    }
+
+                    let bytes = try await self.openDashboardStatsStream()
+                    var lineBuffer: [UInt8] = []
+                    var currentEvent: String?
+                    var dataLines: [String] = []
+                    var shouldStop = false
+
+                    func dispatchFrame() -> Bool {
+                        let eventName = (currentEvent ?? "").lowercased()
+                        let payload = dataLines.joined(separator: "\n")
+                        currentEvent = nil
+                        dataLines.removeAll(keepingCapacity: true)
+
+                        if eventName == "done" {
+                            continuation.finish()
+                            return true
+                        }
+                        if eventName == "error" {
+                            let message = Self.extractStreamErrorMessage(from: payload)
+                            continuation.finish(throwing: APIError.transport(message))
+                            return true
+                        }
+                        guard !payload.isEmpty,
+                              let data = payload.data(using: .utf8) else {
+                            return false
+                        }
+                        let entries = self.decodeStreamEnvironments(from: data)
+                        for entry in entries {
+                            continuation.yield(entry)
+                        }
+                        return false
+                    }
+
+                    func processLine(_ rawLine: String) -> Bool {
+                        if rawLine.isEmpty {
+                            return dispatchFrame()
+                        }
+                        if rawLine.hasPrefix(":") {
+                            return false
+                        }
+                        if rawLine.hasPrefix("event:") {
+                            currentEvent = String(rawLine.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+                            return false
+                        }
+                        if rawLine.hasPrefix("data:") {
+                            var value = String(rawLine.dropFirst(5))
+                            if value.hasPrefix(" ") {
+                                value.removeFirst()
+                            }
+                            dataLines.append(value)
+                            return false
+                        }
+                        return false
+                    }
+
+                    // Read raw bytes (not bytes.lines) because AsyncLineSequence skips
+                    // empty lines, which SSE uses as frame delimiters.
+                    for try await byte in bytes {
+                        if Task.isCancelled { break }
+                        if byte == 0x0A { // '\n'
+                            if lineBuffer.last == 0x0D { // strip '\r'
+                                lineBuffer.removeLast()
+                            }
+                            let line = String(decoding: lineBuffer, as: UTF8.self)
+                            lineBuffer.removeAll(keepingCapacity: true)
+                            if processLine(line) {
+                                shouldStop = true
+                                break
+                            }
+                        } else {
+                            lineBuffer.append(byte)
+                        }
+                    }
+
+                    if !shouldStop && !Task.isCancelled {
+                        if !lineBuffer.isEmpty {
+                            if lineBuffer.last == 0x0D { lineBuffer.removeLast() }
+                            let trailing = String(decoding: lineBuffer, as: UTF8.self)
+                            lineBuffer.removeAll(keepingCapacity: true)
+                            shouldStop = processLine(trailing)
+                        }
+                        if !shouldStop && (!dataLines.isEmpty || currentEvent != nil) {
+                            shouldStop = dispatchFrame()
+                        }
+                    }
+
+                    if !shouldStop {
+                        continuation.finish()
+                    }
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch let urlError as URLError where urlError.code == .cancelled {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+
+            continuation.onTermination = { _ in
+                readerTask.cancel()
+            }
+        }
+    }
+
+    private func openDashboardStatsStream(allowReauth: Bool = true) async throws -> URLSession.AsyncBytes {
+        var request = try makeRequest(.dashboardStatsStream(), timeout: 25, accept: "text/event-stream")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw APIError.transport("No HTTP response.")
+            }
+            switch http.statusCode {
+            case 200..<300:
+                return bytes
+            case 401:
+                if allowReauth && server.authMethod == .credentials {
+                    try await reauthGate.run { [self] in
+                        try await self.loginWithCredentials()
+                    }
+                    return try await openDashboardStatsStream(allowReauth: false)
+                }
+                throw APIError.notAuthenticated
+            case 403:
+                throw APIError.notAuthenticated
+            case 429:
+                throw APIError.rateLimited
+            default:
+                throw APIError.http(http.statusCode, nil)
+            }
+        } catch let error as APIError {
+            throw error
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+    }
+
+    private func decodeStreamEnvironments(from data: Data) -> [DashboardEnvironmentStats] {
+        if let single = try? decode(DashboardEnvironmentStats.self, from: data), !single.id.isEmpty {
+            return [single]
+        }
+        if let list = try? decode([DashboardEnvironmentStats].self, from: data) {
+            let valid = list.filter { !$0.id.isEmpty }
+            if !valid.isEmpty { return valid }
+        }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return []
+        }
+        for key in ["environment", "stats", "data"] {
+            if let nested = obj[key] as? [String: Any],
+               let nestedData = try? JSONSerialization.data(withJSONObject: nested),
+               let entry = try? decode(DashboardEnvironmentStats.self, from: nestedData),
+               !entry.id.isEmpty {
+                return [entry]
+            }
+        }
+        for key in ["environments", "items", "results", "data"] {
+            if let nestedArray = obj[key] as? [[String: Any]],
+               let nestedData = try? JSONSerialization.data(withJSONObject: nestedArray),
+               let list = try? decode([DashboardEnvironmentStats].self, from: nestedData) {
+                let valid = list.filter { !$0.id.isEmpty }
+                if !valid.isEmpty { return valid }
+            }
+        }
+        return []
+    }
+
+    private static func extractStreamErrorMessage(from payload: String) -> String {
+        if let data = payload.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let msg = obj["error"] as? String, !msg.isEmpty { return msg }
+            if let msg = obj["message"] as? String, !msg.isEmpty { return msg }
+        }
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Dashboard stats stream failed." : trimmed
+    }
 
     func dashboardStats() async throws -> DashboardEnvironmentStats? {
         if isDemo { return SampleData.dashboardStats(for: environmentID) }
