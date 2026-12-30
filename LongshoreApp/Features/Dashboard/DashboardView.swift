@@ -688,8 +688,7 @@ struct DashboardView: View {
         let mem = usage.memFraction
         let cpuSubtitle: String
         if let cpus = model.hostCPUCount, cpus > 0 {
-            let coresUsed = max(0, (usage.cpuPercent / 100.0) * Double(cpus))
-            cpuSubtitle = String(format: "%.1f of %d %@", coresUsed, cpus, cpus == 1 ? "core" : "cores")
+            cpuSubtitle = "\(cpus) core\(cpus == 1 ? "" : "s")"
         } else if let cores = model.info?.cpuCount, cores > 0 {
             cpuSubtitle = "\(cores) core\(cores == 1 ? "" : "s")"
         } else {
