@@ -122,5 +122,8 @@ struct MainTabView: View {
                     .tag(tab)
             }
         }
+        .sheet(isPresented: $state.showingFleet) {
+            FleetDashboardView(isSheet: true)
+        }
     }
 }

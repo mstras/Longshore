@@ -7,6 +7,7 @@ import Observation
 /// regular-width iPad `NavigationSplitView` sidebar.
 enum AppTab: Int, Hashable, CaseIterable, Identifiable {
     case overview
+    case fleet
     case containers
     case stacks
     case images
@@ -21,6 +22,7 @@ enum AppTab: Int, Hashable, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .overview:   return "Overview"
+        case .fleet:      return "Fleet"
         case .containers: return "Containers"
         case .stacks:     return "Stacks"
         case .images:     return "Images"
@@ -35,6 +37,7 @@ enum AppTab: Int, Hashable, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .overview:   return "square.grid.2x2.fill"
+        case .fleet:      return "rectangle.3.group.fill"
         case .containers: return "shippingbox.fill"
         case .stacks:     return "square.stack.3d.up.fill"
         case .images:     return "opticaldisc.fill"
@@ -57,6 +60,7 @@ enum AppTab: Int, Hashable, CaseIterable, Identifiable {
 
     func isAvailable(in capabilities: BackendCapabilities) -> Bool {
         switch self {
+        case .fleet:  return capabilities.contains(.multiHost)
         case .stacks: return capabilities.contains(.stacksRead)
         default:      return true
         }
@@ -67,9 +71,14 @@ enum AppTab: Int, Hashable, CaseIterable, Identifiable {
             .filter { $0.isAvailable(in: capabilities) }
     }
 
-    static func sidebarPrimarySections(for capabilities: BackendCapabilities) -> [AppTab] {
-        [.overview, .containers, .stacks, .images]
-            .filter { $0.isAvailable(in: capabilities) }
+    static func sidebarPrimarySections(
+        for capabilities: BackendCapabilities,
+        includeFleet: Bool = false
+    ) -> [AppTab] {
+        let base: [AppTab] = includeFleet
+            ? [.overview, .fleet, .containers, .stacks, .images]
+            : [.overview, .containers, .stacks, .images]
+        return base.filter { $0.isAvailable(in: capabilities) }
     }
 
     static var sidebarResourceSections: [AppTab] {
@@ -86,6 +95,7 @@ enum AppTab: Int, Hashable, CaseIterable, Identifiable {
         guard isAvailable(in: capabilities) else { return .overview }
         if forCompact {
             switch self {
+            case .fleet:                                   return .overview
             case .volumes, .networks, .servers, .settings: return .more
             default:                                       return self
             }
@@ -99,6 +109,7 @@ enum AppTab: Int, Hashable, CaseIterable, Identifiable {
     func destinationView() -> some View {
         switch self {
         case .overview:   DashboardView()
+        case .fleet:      FleetDashboardView()
         case .containers: ContainersView()
         case .stacks:     StacksView()
         case .images:     ImagesView()
@@ -129,8 +140,13 @@ final class AppState {
 
     var isDemoMode = false
     var selectedTab: AppTab = .overview
+    var showingFleet = false
     /// Optional preset consumed by `ContainersView` when jumping from Dashboard KPIs.
     var requestedContainerFilter: String?
+
+    var canShowFleet: Bool {
+        capabilities.contains(.multiHost) && (client?.supportsDashboardStatsStream == true)
+    }
 
     /// Shared detail selections so state survives compact ↔ regular shell swaps.
     var selectedContainer: DockerContainer?
@@ -182,6 +198,29 @@ final class AppState {
     func openContainers(filter: String? = nil) {
         requestedContainerFilter = filter
         selectedTab = .containers
+    }
+
+    func openFleet() {
+        guard canShowFleet else { return }
+        if isCompactWidth {
+            showingFleet = true
+        } else {
+            selectedTab = .fleet
+        }
+    }
+
+    func openEnvironment(_ envID: String, on serverID: UUID? = nil) {
+        showingFleet = false
+        if let serverID, !isDemoMode, selectedServerID != serverID {
+            if let idx = servers.firstIndex(where: { $0.id == serverID }) {
+                servers[idx].selectedEnvironmentID = envID
+                persist()
+            }
+            select(serverID)
+        } else {
+            selectEnvironment(envID)
+        }
+        selectedTab = .overview
     }
 
     func selectTab(_ tab: AppTab) {
@@ -275,10 +314,14 @@ final class AppState {
     func select(_ id: UUID?) {
         selectedServerID = id
         isDemoMode = false
+        showingFleet = false
         environments = []
         clearDetailSelections()
         ServerStore.saveSelectedID(id)
         rebuildClient()
+        if !canShowFleet && selectedTab == .fleet {
+            selectedTab = .overview
+        }
     }
 
     // MARK: Environments (Hawser hosts)
@@ -328,9 +371,13 @@ final class AppState {
 
     func exitDemoMode() {
         isDemoMode = false
+        showingFleet = false
         environments = []
         clearDetailSelections()
         rebuildClient()
+        if !canShowFleet && selectedTab == .fleet {
+            selectedTab = .overview
+        }
     }
 
     // MARK: Internals

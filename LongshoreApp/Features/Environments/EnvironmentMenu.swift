@@ -7,8 +7,17 @@ struct EnvironmentMenu: View {
 
     var body: some View {
         if !appState.environments.isEmpty {
-            if appState.capabilities.contains(.multiHost) && appState.environments.count > 1 {
+            if appState.canShowFleet || (appState.capabilities.contains(.multiHost) && appState.environments.count > 1) {
                 Menu {
+                    if appState.canShowFleet {
+                        Section {
+                            Button {
+                                appState.openFleet()
+                            } label: {
+                                Label("View All Environments", systemImage: "rectangle.3.group")
+                            }
+                        }
+                    }
                     Section("Docker Hosts") {
                         ForEach(appState.environments) { env in
                             Button {

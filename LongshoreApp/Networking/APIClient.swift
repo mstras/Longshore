@@ -516,12 +516,20 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
 
                 do {
                     if self.isDemo {
-                        try await Task.sleep(for: .milliseconds(150))
-                        guard !Task.isCancelled else {
-                            continuation.finish()
-                            return
+                        let all = SampleData.allDashboardStats()
+                        let ordered = all.sorted { a, b in
+                            if a.id == self.environmentID { return true }
+                            if b.id == self.environmentID { return false }
+                            return a.id < b.id
                         }
-                        continuation.yield(SampleData.dashboardStats(for: self.environmentID))
+                        for (idx, entry) in ordered.enumerated() {
+                            try await Task.sleep(for: .milliseconds(idx == 0 ? 150 : 120))
+                            guard !Task.isCancelled else {
+                                continuation.finish()
+                                return
+                            }
+                            continuation.yield(entry)
+                        }
                         continuation.finish()
                         return
                     }
@@ -724,6 +732,11 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    func allDashboardStats() async throws -> [DashboardEnvironmentStats] {
+        if isDemo { return SampleData.allDashboardStats() }
+        return try decode([DashboardEnvironmentStats].self, from: await send(.dashboardStats()))
     }
 
     func dashboardStats() async throws -> DashboardEnvironmentStats? {

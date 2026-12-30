@@ -798,7 +798,7 @@ struct HostUsage: Hashable {
 
 // MARK: - Dockhand dashboard stats
 
-struct DashboardEnvironmentStats: Decodable, Hashable, Sendable {
+struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
     struct ContainerCounts: Decodable, Hashable, Sendable {
         var total: Int = 0
         var running: Int = 0
@@ -936,6 +936,9 @@ struct DashboardEnvironmentStats: Decodable, Hashable, Sendable {
 
     var id: String
     var name: String = ""
+    var host: String? = nil
+    var connectionType: String? = nil
+    var icon: String? = nil
     var online: Bool = true
     var containers: ContainerCounts = .init()
     var images: ResourceSummary = .init()
@@ -952,9 +955,39 @@ struct DashboardEnvironmentStats: Decodable, Hashable, Sendable {
         metrics.memoryTotal > 0 || metrics.memoryUsed > 0 || metrics.cpuPercent > 0 || metrics.memoryPercent > 0
     }
 
+    var needsAttention: Bool {
+        !online || containers.unhealthy > 0 || containers.pendingUpdates > 0
+    }
+
+    var attentionPriority: Int {
+        if !online { return 0 }
+        if containers.unhealthy > 0 { return 1 }
+        if containers.pendingUpdates > 0 { return 2 }
+        return 3
+    }
+
+    /// Host-relative CPU fraction (0...1). Never divide by core count.
+    var cpuFraction: Double {
+        min(1, max(0, metrics.cpuPercent / 100.0))
+    }
+
+    var memFraction: Double {
+        if metrics.memoryPercent > 0 {
+            return min(1, max(0, metrics.memoryPercent / 100.0))
+        }
+        return metrics.memoryTotal > 0 ? min(1, max(0, metrics.memoryUsed / metrics.memoryTotal)) : 0
+    }
+
+    var memPercentValue: Double {
+        metrics.memoryPercent > 0 ? metrics.memoryPercent : (memFraction * 100.0)
+    }
+
     init(
         id: String,
         name: String = "",
+        host: String? = nil,
+        connectionType: String? = nil,
+        icon: String? = nil,
         online: Bool = true,
         containers: ContainerCounts = .init(),
         images: ResourceSummary = .init(),
@@ -967,6 +1000,9 @@ struct DashboardEnvironmentStats: Decodable, Hashable, Sendable {
     ) {
         self.id = id
         self.name = name
+        self.host = host
+        self.connectionType = connectionType
+        self.icon = icon
         self.online = online
         self.containers = containers
         self.images = images
@@ -980,6 +1016,12 @@ struct DashboardEnvironmentStats: Decodable, Hashable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: FlexKey.self)
+        func str(_ ks: [String]) -> String? {
+            for k in ks {
+                if let v = try? c.decode(String.self, forKey: FlexKey(k)), !v.isEmpty { return v }
+            }
+            return nil
+        }
         if let s = try? c.decode(String.self, forKey: FlexKey("id")) {
             id = s
         } else if let i = try? c.decode(Int.self, forKey: FlexKey("id")) {
@@ -987,7 +1029,10 @@ struct DashboardEnvironmentStats: Decodable, Hashable, Sendable {
         } else {
             id = ""
         }
-        name = (try? c.decode(String.self, forKey: FlexKey("name"))) ?? ""
+        name = str(["name"]) ?? ""
+        host = str(["host", "hostname", "url"])
+        connectionType = str(["connectionType", "type"])
+        icon = str(["icon"])
         online = (try? c.decode(Bool.self, forKey: FlexKey("online"))) ?? true
         containers = (try? c.decode(ContainerCounts.self, forKey: FlexKey("containers"))) ?? .init()
         images = (try? c.decode(ResourceSummary.self, forKey: FlexKey("images"))) ?? .init()

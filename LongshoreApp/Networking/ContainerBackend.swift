@@ -104,6 +104,7 @@ protocol ContainerBackend: AnyObject, Sendable {
     var supportsDashboardStatsStream: Bool { get }
     func dashboardStatsStream() -> AsyncThrowingStream<DashboardEnvironmentStats, Error>?
     func dashboardStats() async throws -> DashboardEnvironmentStats?
+    func allDashboardStats() async throws -> [DashboardEnvironmentStats]
     func containerStatsAll() async throws -> [ContainerStats]
     func hostCPUCount() async throws -> Int?
     func hostUsage(running: [String]) async throws -> HostUsage
@@ -122,6 +123,7 @@ extension ContainerBackend {
     var supportsDashboardStatsStream: Bool { false }
     func dashboardStatsStream() -> AsyncThrowingStream<DashboardEnvironmentStats, Error>? { nil }
     func dashboardStats() async throws -> DashboardEnvironmentStats? { nil }
+    func allDashboardStats() async throws -> [DashboardEnvironmentStats] { [] }
     func containerStatsAll() async throws -> [ContainerStats] { [] }
     func hostCPUCount() async throws -> Int? { nil }
 

@@ -105,7 +105,7 @@ struct SidebarRootView: View {
             }
 
             Section {
-                ForEach(AppTab.sidebarPrimarySections(for: appState.capabilities)) { tab in
+                ForEach(AppTab.sidebarPrimarySections(for: appState.capabilities, includeFleet: appState.canShowFleet)) { tab in
                     Label(tab.title, systemImage: tab.systemImage)
                         .tag(tab)
                         .hoverEffect(.highlight)
@@ -211,8 +211,17 @@ struct SidebarRootView: View {
     @ViewBuilder
     private var environmentSwitcherRow: some View {
         let online = appState.currentEnvironment?.isOnline ?? true
-        if appState.capabilities.contains(.multiHost) && appState.environments.count > 1 {
+        if appState.canShowFleet || (appState.capabilities.contains(.multiHost) && appState.environments.count > 1) {
             Menu {
+                if appState.canShowFleet {
+                    Section {
+                        Button {
+                            appState.openFleet()
+                        } label: {
+                            Label("View All Environments", systemImage: "rectangle.3.group")
+                        }
+                    }
+                }
                 Section("Docker Hosts") {
                     ForEach(appState.environments) { env in
                         Button {

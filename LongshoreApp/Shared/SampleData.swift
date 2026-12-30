@@ -82,6 +82,10 @@ enum SampleData {
         }
     }
 
+    static func allDashboardStats() -> [DashboardEnvironmentStats] {
+        [dashboardStats(for: "1"), dashboardStats(for: "2"), dashboardStats(for: "3")]
+    }
+
     static func dashboardStats(for envID: String) -> DashboardEnvironmentStats {
         switch envID {
         case "2":
@@ -91,6 +95,8 @@ enum SampleData {
             return DashboardEnvironmentStats(
                 id: "2",
                 name: "NAS",
+                host: "nas.local",
+                connectionType: "hawser",
                 online: true,
                 containers: .init(total: 5, running: 4, stopped: 1, paused: 0, restarting: 0, unhealthy: 0, pendingUpdates: 1),
                 images: .init(total: 11, totalSize: 6.8 * 1_073_741_824.0),
@@ -105,6 +111,8 @@ enum SampleData {
             return DashboardEnvironmentStats(
                 id: "3",
                 name: "Pi",
+                host: "pi.local",
+                connectionType: "hawser",
                 online: false,
                 containers: .init(total: 2, running: 0, stopped: 2, paused: 0, restarting: 0, unhealthy: 0, pendingUpdates: 0),
                 images: .init(total: 5, totalSize: 1.4 * 1_073_741_824.0),
@@ -122,6 +130,8 @@ enum SampleData {
             return DashboardEnvironmentStats(
                 id: "1",
                 name: "Local",
+                host: "homeserv.local",
+                connectionType: "local",
                 online: true,
                 containers: .init(total: 12, running: 9, stopped: 3, paused: 0, restarting: 0, unhealthy: 0, pendingUpdates: 2),
                 images: .init(total: 24, totalSize: 9.6 * 1_073_741_824.0),
