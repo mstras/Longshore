@@ -27,13 +27,24 @@ final class DashboardModel {
     private var lastStatsTimestamp: Date?
     private var pollTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
+    private var loadedKey: String?
     private var activePollKey: String?
 
     func load(
         _ client: any ContainerBackend,
+        key: String,
         onUpdate: (@MainActor () -> Void)? = nil
     ) async {
         errorMessage = nil
+
+        if loadedKey != key {
+            pollTask?.cancel()
+            pollTask = nil
+            streamTask?.cancel()
+            streamTask = nil
+            resetLiveSeries()
+            loadedKey = key
+        }
 
         if client.supportsDashboardStatsStream {
             // Dockhand SSE path: paint container counts & Top 5 immediately while
@@ -105,9 +116,10 @@ final class DashboardModel {
         pollTask?.cancel()
         pollTask = nil
         if activePollKey != key {
-            streamTask?.cancel()
-            streamTask = nil
-            resetLiveSeries()
+            if loadedKey != key {
+                streamTask?.cancel()
+                streamTask = nil
+            }
             activePollKey = key
         }
         isPolling = true
@@ -122,14 +134,20 @@ final class DashboardModel {
                 guard !Task.isCancelled, let self else { break }
 
                 if client.supportsDashboardStatsStream {
+                    let needsCPUCount = (self.hostCPUCount == nil)
                     async let allStatsTask = client.containerStatsAll()
+                    async let cpuCountTask: Int? = needsCPUCount ? (try? await client.hostCPUCount()) : nil
                     await self.consumeDashboardStream(
                         client,
                         stopAfterCurrentEnvMetrics: true,
                         onUpdate: onUpdate
                     )
                     let allStats = (try? await allStatsTask) ?? []
+                    let fetchedCPUs = await cpuCountTask
                     guard !Task.isCancelled else { break }
+                    if let cpus = fetchedCPUs, cpus > 0 {
+                        self.hostCPUCount = cpus
+                    }
                     self.applyContainerStats(allStats)
                     onUpdate?()
                 } else if self.dashboardStats == nil && self.containers.count <= 12 {
@@ -1134,7 +1152,7 @@ struct DashboardView: View {
 
     private func reload() async {
         guard let client = appState.client else { return }
-        await model.load(client) {
+        await model.load(client, key: pollKey) {
             publishWidgetSnapshot()
         }
         publishWidgetSnapshot()
