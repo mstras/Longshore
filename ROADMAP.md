@@ -93,7 +93,7 @@ Dockhand instance (Dec 2026).
 
 ## Planned — other new capabilities
 
-- **Ongoing host monitoring Live Activity** — a pinnable "homeserv: 43 up, 0 unhealthy" glance, refreshed in the background. · **M–L**
+- **Ongoing host monitoring Live Activity** — a pinnable "myserver: 12 up, 1 unhealthy" glance, refreshed in the background. · **M–L**
 - **Scheduled auto-updates** — opt-in background apply of pending updates, surfaced via the existing notification + Live Activity plumbing. · **M**
 - **Actionable Shortcuts / App Intents / Control Center** — "restart container X," "update all on host Y," live status widgets, Lock Screen + Control Center controls. · **M**
 - **Long tail** — global search, action/audit log, config backup & export, container recreate/edit. · **S–L**
