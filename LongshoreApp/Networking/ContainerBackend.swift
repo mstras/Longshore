@@ -10,6 +10,7 @@ enum APIError: LocalizedError {
     case unsupported(String)
     case http(Int, String?)
     case decoding(String)
+    case interrupted(String)
     case transport(String)
 
     var errorDescription: String? {
@@ -20,8 +21,34 @@ enum APIError: LocalizedError {
         case .unsupported(let m):     return m
         case .http(let code, let m):  return "Server returned \(code).\(m.map { " \($0)" } ?? "")"
         case .decoding(let m):        return "Couldn't read the server response. \(m)"
+        case .interrupted:            return "Connection was interrupted while the operation was running."
         case .transport(let m):       return m
         }
+    }
+}
+
+extension Error {
+    /// True when an error reflects client suspension, cancellation, screen-lock,
+    /// or transient socket drop rather than an explicit server-side rejection.
+    var isBackgroundInterruption: Bool {
+        if self is CancellationError { return true }
+        if let apiError = self as? APIError, case .interrupted = apiError {
+            return true
+        }
+        if let urlError = self as? URLError {
+            switch urlError.code {
+            case .cancelled,
+                 .timedOut,
+                 .networkConnectionLost,
+                 .notConnectedToInternet,
+                 .backgroundSessionWasDisconnected,
+                 .dataNotAllowed:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
     }
 }
 
@@ -110,6 +137,7 @@ protocol ContainerBackend: AnyObject, Sendable {
     func hostUsage(running: [String]) async throws -> HostUsage
 
     // Updates
+    func pendingUpdateTargets() async throws -> (ids: Set<String>, names: Set<String>)?
     func checkForUpdates() async throws
     func updateContainer(id: String) async throws
     func updateAllContainers() async throws
@@ -126,6 +154,7 @@ extension ContainerBackend {
     func allDashboardStats() async throws -> [DashboardEnvironmentStats] { [] }
     func containerStatsAll() async throws -> [ContainerStats] { [] }
     func hostCPUCount() async throws -> Int? { nil }
+    func pendingUpdateTargets() async throws -> (ids: Set<String>, names: Set<String>)? { nil }
 
     /// Aggregates CPU% and memory from per-container stats with bounded
     /// concurrency (at most 6 in-flight requests) so large hosts don't stall.

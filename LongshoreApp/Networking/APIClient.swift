@@ -233,6 +233,10 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
             }
         } catch let error as APIError {
             throw error
+        } catch is CancellationError {
+            throw APIError.interrupted("Cancelled")
+        } catch let urlError as URLError where urlError.isBackgroundInterruption {
+            throw APIError.interrupted(urlError.localizedDescription)
         } catch {
             throw APIError.transport(error.localizedDescription)
         }
@@ -665,6 +669,10 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
             }
         } catch let error as APIError {
             throw error
+        } catch is CancellationError {
+            throw APIError.interrupted("Cancelled")
+        } catch let urlError as URLError where urlError.isBackgroundInterruption {
+            throw APIError.interrupted(urlError.localizedDescription)
         } catch {
             throw APIError.transport(error.localizedDescription)
         }
@@ -785,6 +793,22 @@ final class APIClient: ContainerBackend, @unchecked Sendable {
     }
 
     // MARK: Updates
+
+    func pendingUpdateTargets() async throws -> (ids: Set<String>, names: Set<String>)? {
+        if isDemo {
+            var ids: Set<String> = []
+            var names: Set<String> = []
+            for container in SampleData.containers(for: environmentID) where container.updateAvailable {
+                if !(await demoMutations.isContainerUpdated(container.id)) {
+                    ids.insert(container.id)
+                    names.insert(Self.stripSlash(container.displayName))
+                }
+            }
+            return (ids: ids, names: names)
+        }
+        let pending = try await pendingUpdates()
+        return (ids: pending.ids, names: pending.names)
+    }
 
     func checkForUpdates() async throws {
         if isDemo { return }

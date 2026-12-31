@@ -16,6 +16,14 @@ final class OperationActivityHandle {
     private var lastCompleted: Int?
     private var lastTotal: Int?
 
+    var activityID: String? {
+        #if canImport(ActivityKit)
+        return activity?.id
+        #else
+        return nil
+        #endif
+    }
+
     #if canImport(ActivityKit)
     init(
         activity: Activity<OperationActivityAttributes>?,
@@ -103,6 +111,13 @@ final class OperationActivityHandle {
             await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(dismissAfter)))
         }
         #endif
+        endBackgroundTask()
+    }
+
+    /// Releases the ~30s UIKit background task without ending the Live Activity,
+    /// so verification on foreground/reopen can update or finish it by ID.
+    func detachForBackgroundVerification() {
+        isEnded = true
         endBackgroundTask()
     }
 
@@ -210,11 +225,94 @@ final class OperationActivityManager {
         #endif
     }
 
-    /// Called on cold app launch: no in-process operation from a prior launch
-    /// can still be running, so end any orphaned `.running` activities cleanly.
+    func updateActivity(
+        id: String?,
+        detail: String,
+        completed: Int? = nil,
+        total: Int? = nil
+    ) async {
+        #if canImport(ActivityKit)
+        guard let id,
+              let activity = Activity<OperationActivityAttributes>.activities.first(where: { $0.id == id }) else {
+            return
+        }
+        let state = OperationActivityAttributes.ContentState(
+            phase: .running,
+            detail: OperationActivityHandle.sanitize(detail),
+            completed: completed ?? activity.content.state.completed,
+            total: total ?? activity.content.state.total,
+            finishedAt: nil
+        )
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(600))
+        await activity.update(content)
+        #endif
+    }
+
+    func succeedActivity(
+        id: String?,
+        detail: String,
+        completed: Int? = nil,
+        total: Int? = nil,
+        dismissAfter: TimeInterval = 45
+    ) async {
+        #if canImport(ActivityKit)
+        guard let id,
+              let activity = Activity<OperationActivityAttributes>.activities.first(where: { $0.id == id }) else {
+            return
+        }
+        let state = OperationActivityAttributes.ContentState(
+            phase: .succeeded,
+            detail: OperationActivityHandle.sanitize(detail),
+            completed: completed ?? activity.content.state.completed,
+            total: total ?? activity.content.state.total,
+            finishedAt: Date()
+        )
+        let content = ActivityContent(state: state, staleDate: nil)
+        await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(dismissAfter)))
+        #endif
+    }
+
+    func failActivity(id: String?, detail: String, dismissAfter: TimeInterval = 60) async {
+        #if canImport(ActivityKit)
+        guard let id,
+              let activity = Activity<OperationActivityAttributes>.activities.first(where: { $0.id == id }) else {
+            return
+        }
+        let state = OperationActivityAttributes.ContentState(
+            phase: .failed,
+            detail: OperationActivityHandle.sanitize(detail),
+            completed: nil,
+            total: nil,
+            finishedAt: Date()
+        )
+        let content = ActivityContent(state: state, staleDate: nil)
+        await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(dismissAfter)))
+        #endif
+    }
+
+    func endActivityImmediately(id: String?) async {
+        #if canImport(ActivityKit)
+        guard let id,
+              let activity = Activity<OperationActivityAttributes>.activities.first(where: { $0.id == id }) else {
+            return
+        }
+        await activity.end(nil, dismissalPolicy: .immediate)
+        #endif
+    }
+
+    /// Called on cold app launch: ends orphaned `.running` activities cleanly,
+    /// while sparing any activity linked to a persisted in-flight update still
+    /// inside its verification window so `UpdateCoordinator` can confirm it.
     func endStaleActivities() async {
         #if canImport(ActivityKit)
+        let now = Date()
+        let protectedIDs: Set<String> = Set(
+            PendingUpdateStore.load()
+                .filter { now.timeIntervalSince($0.startedAt) < 900 }
+                .compactMap(\.activityID)
+        )
         for activity in Activity<OperationActivityAttributes>.activities {
+            guard !protectedIDs.contains(activity.id) else { continue }
             if activity.content.state.phase == .running {
                 let state = OperationActivityAttributes.ContentState(
                     phase: .failed,

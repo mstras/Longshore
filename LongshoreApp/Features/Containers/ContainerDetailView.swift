@@ -13,7 +13,6 @@ final class ContainerDetailModel {
     var statusMessage: String?
     var errorMessage: String?
     var isBusy = false
-    var isUpdating = false
     var isLoadingInspect = false
 
     private var pollTask: Task<Void, Never>?
@@ -98,42 +97,10 @@ final class ContainerDetailModel {
         }
     }
 
-    func update(
-        client: any ContainerBackend,
-        serverName: String = "Longshore",
-        environmentName: String = "Default"
-    ) async {
-        guard !isUpdating else { return }
-        isBusy = true
-        isUpdating = true
-        errorMessage = nil
-        let handle = OperationActivityManager.shared.start(
-            kind: .updateContainer,
-            title: "Updating \(container.displayName)",
-            detail: "Pulling latest image & recreating…",
-            serverName: serverName,
-            environmentName: environmentName
-        )
-        defer {
-            handle.cancelIfUnfinished()
-            isBusy = false
-            isUpdating = false
-        }
-        do {
-            try await client.updateContainer(id: container.id)
-            await handle.update(detail: "Verifying container state…")
-            try? await client.checkForUpdates()
-            await refreshContainer(client: client, fallbackAction: nil)
-            if client.isDemo {
-                container.updateAvailable = false
-            }
-            Haptics.notify(.success)
-            statusMessage = "\(container.displayName) updated."
-            await handle.succeed(detail: "\(container.displayName) updated")
-        } catch {
-            Haptics.notify(.error)
-            errorMessage = error.localizedDescription
-            await handle.fail(detail: error.localizedDescription)
+    func refreshAfterUpdate(client: any ContainerBackend) async {
+        await refreshContainer(client: client, fallbackAction: nil)
+        if client.isDemo {
+            container.updateAvailable = false
         }
     }
 
@@ -154,7 +121,10 @@ final class ContainerDetailModel {
             }
             return
         }
-        if let updated = try? await client.containers().first(where: { $0.id == container.id }) {
+        let cleanName = container.displayName.lowercased()
+        if let list = try? await client.containers(),
+           let updated = list.first(where: { $0.id == container.id })
+                ?? list.first(where: { $0.displayName.lowercased() == cleanName }) {
             container = updated
         }
         inspect = try? await client.inspectContainer(id: container.id)
@@ -177,6 +147,15 @@ struct ContainerDetailView: View {
 
     private var container: DockerContainer { model.container }
     private var isRegularWidth: Bool { horizontalSizeClass == .regular }
+    private var serverKey: String {
+        appState.isDemoMode ? "demo" : (appState.selectedServerID?.uuidString ?? "")
+    }
+    private var envKey: String {
+        appState.client?.environmentID ?? appState.selectedEnvironmentID
+    }
+    private var isUpdatingThisContainer: Bool {
+        UpdateCoordinator.shared.isUpdatingContainer(container, serverID: serverKey, environmentID: envKey)
+    }
 
     init(container: DockerContainer) {
         _model = State(initialValue: ContainerDetailModel(container: container))
@@ -191,7 +170,7 @@ struct ContainerDetailView: View {
                     ErrorBanner(message: error)
                 }
 
-                if model.isUpdating {
+                if isUpdatingThisContainer {
                     updateProgressCard
                 } else if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
                     updateCTA
@@ -292,6 +271,30 @@ struct ContainerDetailView: View {
             }
         }
         .toast($model.statusMessage)
+        .onChange(of: UpdateCoordinator.shared.lastOutcome) { _, outcome in
+            guard let outcome, outcome.serverID == serverKey, outcome.environmentID == envKey else { return }
+            switch outcome.kind {
+            case .succeeded:
+                Task {
+                    if let client = appState.client {
+                        await model.refreshAfterUpdate(client: client)
+                        if appState.selectedContainer?.id == container.id {
+                            appState.selectedContainer = model.container
+                        }
+                    }
+                    model.statusMessage = outcome.message
+                }
+            case .softPending:
+                Task {
+                    if let client = appState.client {
+                        await model.refreshAfterUpdate(client: client)
+                    }
+                    model.statusMessage = outcome.message
+                }
+            case .failed:
+                model.errorMessage = outcome.message
+            }
+        }
     }
 
     // MARK: Header
@@ -318,14 +321,16 @@ struct ContainerDetailView: View {
     // MARK: Update CTA
 
     private var updateProgressCard: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+        let detail = UpdateCoordinator.shared.statusDetail(serverID: serverKey, environmentID: envKey)
+            ?? "Pulling the latest image and recreating."
+        return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             HStack(spacing: Theme.Spacing.md) {
                 ProgressView().controlSize(.small)
                     .tint(Theme.Color.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Updating \(container.displayName)…")
                         .font(.subheadline.weight(.semibold))
-                    Text("Pulling the latest image and recreating.")
+                    Text(detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -832,13 +837,12 @@ struct ContainerDetailView: View {
 
     private func runUpdate() async {
         guard let client = appState.client else { return }
-        await model.update(
+        model.errorMessage = nil
+        await UpdateCoordinator.shared.startContainerUpdate(
+            container,
             client: client,
             serverName: appState.activeServerTitle,
             environmentName: appState.currentEnvironmentName
         )
-        if appState.selectedContainer?.id == model.container.id {
-            appState.selectedContainer = model.container
-        }
     }
 }

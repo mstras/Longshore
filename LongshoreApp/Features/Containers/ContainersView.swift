@@ -12,9 +12,6 @@ final class ContainersModel {
     var sortOrder: SortOrder = .status
 
     var isCheckingUpdates = false
-    var isUpdating = false
-    var updatingCount = 0
-    var updatingTargetName: String?
     var statusMessage: String?
 
     enum Filter: String, CaseIterable, Identifiable {
@@ -99,128 +96,6 @@ final class ContainersModel {
         }
     }
 
-    func update(
-        _ container: DockerContainer,
-        client: any ContainerBackend,
-        serverName: String = "Longshore",
-        environmentName: String = "Default"
-    ) async {
-        guard !isUpdating else { return }
-        isUpdating = true
-        updatingCount = 1
-        updatingTargetName = container.displayName
-        errorMessage = nil
-        let handle = OperationActivityManager.shared.start(
-            kind: .updateContainer,
-            title: "Updating \(container.displayName)",
-            detail: "Pulling latest image & recreating…",
-            serverName: serverName,
-            environmentName: environmentName
-        )
-        defer {
-            handle.cancelIfUnfinished()
-            isUpdating = false
-            updatingCount = 0
-            updatingTargetName = nil
-        }
-        do {
-            try await client.updateContainer(id: container.id)
-            // Re-run update check so Dockhand's pending-updates list clears,
-            // then re-fetch containers + pending updates.
-            await handle.update(detail: "Verifying container state…")
-            try? await client.checkForUpdates()
-            await load(client)
-            if filter == .updates && updatesAvailableCount == 0 {
-                filter = .all
-            }
-            Haptics.notify(.success)
-            statusMessage = "\(container.displayName) updated."
-            await handle.succeed(detail: "\(container.displayName) updated")
-        } catch {
-            Haptics.notify(.error)
-            errorMessage = error.localizedDescription
-            await handle.fail(detail: error.localizedDescription)
-        }
-    }
-
-    func updateAll(
-        _ client: any ContainerBackend,
-        serverName: String = "Longshore",
-        environmentName: String = "Default"
-    ) async {
-        guard !isUpdating else { return }
-        let count = updatesAvailableCount
-        let total = max(count, 1)
-        isUpdating = true
-        updatingCount = total
-        updatingTargetName = nil
-        errorMessage = nil
-        let handle = OperationActivityManager.shared.start(
-            kind: .updateAll,
-            title: total == 1 ? "Updating 1 container" : "Updating \(total) containers",
-            detail: "Pulling & recreating…",
-            serverName: serverName,
-            environmentName: environmentName,
-            completed: total > 1 ? 0 : nil,
-            total: total > 1 ? total : nil
-        )
-        var pollTask: Task<Void, Never>?
-        defer {
-            pollTask?.cancel()
-            handle.cancelIfUnfinished()
-            isUpdating = false
-            updatingCount = 0
-            updatingTargetName = nil
-        }
-        if total > 1 && !client.isDemo {
-            pollTask = Task {
-                var lastReported = 0
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(4))
-                    guard !Task.isCancelled else { break }
-                    if let list = try? await client.containers() {
-                        let remaining = list.filter(\.updateAvailable).count
-                        let done = max(lastReported, min(total - 1, total - remaining))
-                        if done > lastReported {
-                            lastReported = done
-                            await handle.update(
-                                detail: "Updated \(done) of \(total) containers…",
-                                completed: done,
-                                total: total
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        do {
-            try await client.updateAllContainers()
-            pollTask?.cancel()
-            // Re-run update check so Dockhand's pending-updates list clears,
-            // then re-fetch containers + pending updates.
-            await handle.update(detail: "Verifying container state…")
-            try? await client.checkForUpdates()
-            await load(client)
-            if filter == .updates && updatesAvailableCount == 0 {
-                filter = .all
-            }
-            Haptics.notify(.success)
-            statusMessage = count == 1
-                ? "1 container updated."
-                : "\(count) containers updated."
-            await handle.succeed(
-                detail: total == 1 ? "1 container updated" : "All \(total) containers updated",
-                completed: total > 1 ? total : nil,
-                total: total > 1 ? total : nil
-            )
-        } catch {
-            pollTask?.cancel()
-            Haptics.notify(.error)
-            errorMessage = error.localizedDescription
-            await handle.fail(detail: error.localizedDescription)
-        }
-    }
-
     var filtered: [DockerContainer] {
         let matching = containers.filter { c in
             let matchesFilter: Bool
@@ -270,6 +145,22 @@ struct ContainersView: View {
     @State private var duplicateTarget: DockerContainer?
     @State private var quickLogsTarget: DockerContainer?
     @State private var quickTerminalTarget: DockerContainer?
+
+    private var serverKey: String {
+        appState.isDemoMode ? "demo" : (appState.selectedServerID?.uuidString ?? "")
+    }
+
+    private var envKey: String {
+        appState.client?.environmentID ?? appState.selectedEnvironmentID
+    }
+
+    private var activeUpdateOp: PendingUpdateOperation? {
+        UpdateCoordinator.shared.activeOperation(serverID: serverKey, environmentID: envKey)
+    }
+
+    private var isUpdating: Bool {
+        activeUpdateOp != nil
+    }
 
     var body: some View {
         @Bindable var state = appState
@@ -322,7 +213,7 @@ struct ContainersView: View {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                             }
                         }
-                        .disabled(model.isCheckingUpdates || model.isUpdating)
+                        .disabled(model.isCheckingUpdates || isUpdating)
                         .hoverEffect(.highlight)
                         .accessibilityLabel("Check for image updates")
                     }
@@ -388,6 +279,26 @@ struct ContainersView: View {
             guard appState.selectedTab == .containers else { return }
             isSearchPresented = true
         }
+        .onChange(of: UpdateCoordinator.shared.lastOutcome) { _, outcome in
+            guard let outcome, outcome.serverID == serverKey, outcome.environmentID == envKey else { return }
+            switch outcome.kind {
+            case .succeeded:
+                Task {
+                    await reload()
+                    if model.filter == .updates && model.updatesAvailableCount == 0 {
+                        model.filter = .all
+                    }
+                    model.statusMessage = outcome.message
+                }
+            case .softPending:
+                Task {
+                    await reload()
+                    model.statusMessage = outcome.message
+                }
+            case .failed:
+                model.errorMessage = outcome.message
+            }
+        }
     }
 
     private var contentList: some View {
@@ -404,7 +315,7 @@ struct ContainersView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
-            if model.isUpdating {
+            if isUpdating {
                 updatingProgressBanner
                     .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
                     .listRowBackground(Color.clear)
@@ -469,7 +380,7 @@ struct ContainersView: View {
                                 Task { await runUpdate(container) }
                             } label: { Label("Update", systemImage: "arrow.up.circle.fill") }
                             .tint(Theme.Color.accent)
-                            .disabled(model.isUpdating)
+                            .disabled(isUpdating)
                         }
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -532,7 +443,7 @@ struct ContainersView: View {
                             Button { Task { await runUpdate(container) } } label: {
                                 Label("Update Image", systemImage: "arrow.up.circle")
                             }
-                            .disabled(model.isUpdating)
+                            .disabled(isUpdating)
                         }
                         Divider()
                         Button { duplicateTarget = container } label: {
@@ -619,12 +530,13 @@ struct ContainersView: View {
 
     private var updatingProgressBanner: some View {
         let title: String = {
-            if let target = model.updatingTargetName {
-                return "Updating \(target)…"
+            if let op = activeUpdateOp {
+                return "Updating \(op.targetTitle)…"
             }
-            let n = model.updatingCount
-            return "Updating \(n) container\(n == 1 ? "" : "s")…"
+            return "Updating containers…"
         }()
+        let detail = UpdateCoordinator.shared.statusDetail(serverID: serverKey, environmentID: envKey)
+            ?? "Pulling latest images and recreating containers."
         return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             HStack(spacing: Theme.Spacing.md) {
                 ProgressView().controlSize(.small)
@@ -632,7 +544,7 @@ struct ContainersView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.subheadline.weight(.semibold))
-                    Text("Pulling latest images and recreating containers.")
+                    Text(detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -665,7 +577,7 @@ struct ContainersView: View {
                 Haptics.impact(.medium)
                 confirmUpdateAll = true
             } label: {
-                if model.isUpdating {
+                if isUpdating {
                     ProgressView()
                 } else {
                     Text("Update all")
@@ -678,7 +590,7 @@ struct ContainersView: View {
                 }
             }
             .buttonStyle(ScalePressButtonStyle())
-            .disabled(model.isUpdating)
+            .disabled(isUpdating)
         }
         .padding(Theme.Spacing.md)
         .background(Theme.Color.accentSoft)
@@ -739,23 +651,25 @@ struct ContainersView: View {
 
     private func runUpdate(_ container: DockerContainer) async {
         guard let client = appState.client else { return }
-        await model.update(
+        model.errorMessage = nil
+        await UpdateCoordinator.shared.startContainerUpdate(
             container,
             client: client,
             serverName: appState.activeServerTitle,
             environmentName: appState.currentEnvironmentName
         )
-        syncSelectedContainer()
     }
 
     private func runUpdateAll() async {
         guard let client = appState.client else { return }
-        await model.updateAll(
-            client,
+        model.errorMessage = nil
+        let targets = model.containers.filter(\.updateAvailable)
+        await UpdateCoordinator.shared.startBatchUpdate(
+            targets: targets,
+            client: client,
             serverName: appState.activeServerTitle,
             environmentName: appState.currentEnvironmentName
         )
-        syncSelectedContainer()
     }
 
     private func syncSelectedContainer() {
