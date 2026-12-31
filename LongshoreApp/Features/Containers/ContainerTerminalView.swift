@@ -9,6 +9,7 @@ struct ContainerTerminalView: View {
     @State private var input = ""
     @State private var shell = "/bin/sh"
     @State private var historyIndex: Int?
+    @State private var toastMessage: String?
     @FocusState private var inputFocused: Bool
 
     private let shells = ["/bin/sh", "/bin/bash", "/bin/ash"]
@@ -24,13 +25,35 @@ struct ContainerTerminalView: View {
                 ErrorBanner(message: error) { restart() }
                     .padding(.horizontal, hPad)
             }
-            quickKeyBar
-            inputBar
+            if appState.isReadOnly {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.Color.paused)
+                    Text("Read-only mode is on — terminal input is disabled.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Theme.Color.surface)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                        .stroke(Theme.Color.border, lineWidth: 1)
+                )
+                .padding(.horizontal, hPad)
+            } else {
+                quickKeyBar
+                inputBar
+            }
         }
         .padding(.bottom, Theme.Spacing.sm)
         .background(ScreenBackground())
         .navigationTitle("Terminal")
         .navigationBarTitleDisplayMode(.inline)
+        .toast($toastMessage)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
@@ -98,10 +121,18 @@ struct ContainerTerminalView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 keyChip("Ctrl+C", tint: Theme.Color.error) {
+                    guard !appState.isReadOnly else {
+                        toastMessage = AppState.readOnlyMessage
+                        return
+                    }
                     Haptics.impact(.medium)
                     stream?.sendControl("\u{03}", echo: "^C")
                 }
                 keyChip("Tab") {
+                    guard !appState.isReadOnly else {
+                        toastMessage = AppState.readOnlyMessage
+                        return
+                    }
                     stream?.sendControl("\t")
                 }
                 keyChip("↑") { stepHistory(direction: -1) }
@@ -111,6 +142,10 @@ struct ContainerTerminalView: View {
 
                 ForEach(quickCommands, id: \.self) { cmd in
                     keyChip(cmd) {
+                        guard !appState.isReadOnly else {
+                            toastMessage = AppState.readOnlyMessage
+                            return
+                        }
                         Haptics.selection()
                         stream?.send(command: cmd)
                     }
@@ -201,7 +236,9 @@ struct ContainerTerminalView: View {
         let s = client.makeExecStream(containerID: container.id)
         stream = s
         s.start(shell: shell)
-        inputFocused = true
+        if !appState.isReadOnly {
+            inputFocused = true
+        }
     }
 
     private func restart() {
@@ -211,6 +248,10 @@ struct ContainerTerminalView: View {
     }
 
     private func run() {
+        guard !appState.isReadOnly else {
+            toastMessage = AppState.readOnlyMessage
+            return
+        }
         let cmd = input
         input = ""
         historyIndex = nil

@@ -65,5 +65,7 @@
     </dict>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Longshore connects to Docker servers on your local network.</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Unlock Longshore with Face ID.</string>
 </dict>
 </plist>

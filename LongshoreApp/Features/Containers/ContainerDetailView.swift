@@ -172,7 +172,7 @@ struct ContainerDetailView: View {
 
                 if isUpdatingThisContainer {
                     updateProgressCard
-                } else if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
+                } else if appState.capabilities.contains(.containerUpdates) && container.updateAvailable && !appState.isReadOnly {
                     updateCTA
                 }
 
@@ -520,40 +520,45 @@ struct ContainerDetailView: View {
     // MARK: Quick 5-up Action Bar (matches detail.png)
 
     private var quickActionsBar: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            SectionHeader(title: "Actions")
+        let mutatingDisabled = model.isBusy || appState.isReadOnly
+        return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            SectionHeader(title: "Actions") {
+                if appState.isReadOnly {
+                    Pill(text: "READ-ONLY", tint: Theme.Color.paused, systemImage: "lock.fill")
+                }
+            }
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
                 spacing: 8
             ) {
                 if container.state.isRunning {
-                    IconActionButton(label: "Restart", systemImage: "arrow.clockwise", isDisabled: model.isBusy) {
+                    IconActionButton(label: "Restart", systemImage: "arrow.clockwise", isDisabled: mutatingDisabled) {
                         Task { await run(.restart) }
                     }
-                    IconActionButton(label: "Stop", systemImage: "stop.fill", isDisabled: model.isBusy) {
+                    IconActionButton(label: "Stop", systemImage: "stop.fill", isDisabled: mutatingDisabled) {
                         Task { await run(.stop) }
                     }
-                    IconActionButton(label: "Pause", systemImage: "pause.fill", isDisabled: model.isBusy) {
+                    IconActionButton(label: "Pause", systemImage: "pause.fill", isDisabled: mutatingDisabled) {
                         Task { await run(.pause) }
                     }
                 } else if container.state == .paused {
-                    IconActionButton(label: "Resume", systemImage: "play.fill", tint: Theme.Color.running, isDisabled: model.isBusy) {
+                    IconActionButton(label: "Resume", systemImage: "play.fill", tint: Theme.Color.running, isDisabled: mutatingDisabled) {
                         Task { await run(.unpause) }
                     }
-                    IconActionButton(label: "Restart", systemImage: "arrow.clockwise", isDisabled: model.isBusy) {
+                    IconActionButton(label: "Restart", systemImage: "arrow.clockwise", isDisabled: mutatingDisabled) {
                         Task { await run(.restart) }
                     }
-                    IconActionButton(label: "Stop", systemImage: "stop.fill", isDisabled: model.isBusy) {
+                    IconActionButton(label: "Stop", systemImage: "stop.fill", isDisabled: mutatingDisabled) {
                         Task { await run(.stop) }
                     }
                 } else {
-                    IconActionButton(label: "Start", systemImage: "play.fill", tint: Theme.Color.running, isDisabled: model.isBusy) {
+                    IconActionButton(label: "Start", systemImage: "play.fill", tint: Theme.Color.running, isDisabled: mutatingDisabled) {
                         Task { await run(.start) }
                     }
-                    IconActionButton(label: "Recreate", systemImage: "plus.square.on.square", isDisabled: model.isBusy) {
+                    IconActionButton(label: "Recreate", systemImage: "plus.square.on.square", isDisabled: mutatingDisabled) {
                         showingRecreate = true
                     }
-                    IconActionButton(label: "Remove", systemImage: "trash.fill", tint: Theme.Color.error, isDisabled: model.isBusy) {
+                    IconActionButton(label: "Remove", systemImage: "trash.fill", tint: Theme.Color.error, isDisabled: mutatingDisabled) {
                         confirmingAction = .remove
                     }
                 }
@@ -768,7 +773,7 @@ struct ContainerDetailView: View {
 
     private var secondaryActionsSection: some View {
         VStack(spacing: Theme.Spacing.sm) {
-            if container.state.isRunning || container.state == .paused {
+            if !appState.isReadOnly && (container.state.isRunning || container.state == .paused) {
                 Button {
                     showingRecreate = true
                 } label: {
@@ -822,6 +827,11 @@ struct ContainerDetailView: View {
     }
 
     private func run(_ action: ContainerAction) async {
+        guard !appState.isReadOnly else {
+            confirmingAction = nil
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         let ok = await model.perform(action, client: client)
         confirmingAction = nil
@@ -836,6 +846,10 @@ struct ContainerDetailView: View {
     }
 
     private func runUpdate() async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         model.errorMessage = nil
         await UpdateCoordinator.shared.startContainerUpdate(

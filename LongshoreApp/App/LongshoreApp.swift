@@ -5,6 +5,7 @@ import UIKit
 struct LongshoreApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var appState = AppState()
+    @State private var appLock = AppLockManager.shared
     @AppStorage("longshore.appearance") private var appearanceRaw = AppAppearance.system.rawValue
 
     private var appearance: AppAppearance {
@@ -15,8 +16,14 @@ struct LongshoreApp: App {
         WindowGroup {
             RootView()
                 .environment(appState)
+                .environment(appLock)
                 .tint(Theme.Color.accent)
                 .preferredColorScheme(appearance.colorScheme)
+                .overlay {
+                    if appLock.isLocked || appLock.isPrivacyObscured {
+                        AppLockOverlayView(lockManager: appLock)
+                    }
+                }
                 // preferredColorScheme styles SwiftUI views but does not set the
                 // UIKit window's style, so navigation large titles and other
                 // UIKit-drawn text stay in the *system* scheme and wash out when
@@ -31,6 +38,7 @@ struct LongshoreApp: App {
                     await OperationActivityManager.shared.endStaleActivities()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
+                    appLock.handleScenePhaseChange(newPhase)
                     if newPhase == .background {
                         BackgroundRefreshManager.shared.scheduleIfEnabled()
                     } else if newPhase == .active {

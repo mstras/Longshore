@@ -8,6 +8,7 @@ struct MoreView: View {
     }
 
     @Environment(AppState.self) private var appState
+    @Environment(AppLockManager.self) private var appLock
     @AppStorage("longshore.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("longshore.pollInterval") private var pollInterval: Double = 2.0
     @AppStorage(NotificationSettings.enabledKey) private var notificationsEnabled = false
@@ -22,6 +23,8 @@ struct MoreView: View {
     @State private var isPruning = false
     @State private var isCheckingNotifications = false
     @State private var notificationsDenied = false
+    @State private var isTogglingAppLock = false
+    @State private var authAvailability: DeviceAuthAvailability = .faceID
     @State private var toastMessage: String?
     @State private var errorMessage: String?
 
@@ -63,7 +66,7 @@ struct MoreView: View {
                     }
                 }
 
-                if appState.capabilities.contains(.systemPrune) {
+                if appState.capabilities.contains(.systemPrune) && !appState.isReadOnly {
                     Section("Maintenance") {
                         Button(role: .destructive) {
                             confirmSystemPrune = true
@@ -77,6 +80,8 @@ struct MoreView: View {
                         .disabled(isPruning)
                     }
                 }
+
+                securitySection
 
                 Section("Appearance") {
                     AppearanceSwitcher(selection: $appearanceRaw)
@@ -131,10 +136,68 @@ struct MoreView: View {
             }
             .toast($toastMessage)
             .task {
+                authAvailability = appLock.availability()
                 guard notificationsEnabled else { return }
                 NotificationManager.shared.installForegroundDelegate()
                 let status = await NotificationManager.shared.authorizationStatus()
                 notificationsDenied = (status == .denied)
+            }
+        }
+    }
+
+    private var biometricLockBinding: Binding<Bool> {
+        Binding(
+            get: { appLock.isEnabled },
+            set: { newValue in
+                if newValue {
+                    Task {
+                        isTogglingAppLock = true
+                        defer { isTogglingAppLock = false }
+                        let enabled = await appLock.enableWithAuthentication()
+                        if !enabled {
+                            toastMessage = "Verification failed — App Lock stays off."
+                        }
+                    }
+                } else {
+                    appLock.disable()
+                }
+            }
+        )
+    }
+
+    private var readOnlyBinding: Binding<Bool> {
+        Binding(
+            get: { appState.isReadOnly },
+            set: { newValue in
+                Haptics.selection()
+                appState.isReadOnly = newValue
+                toastMessage = newValue ? "Read-only mode enabled." : "Read-only mode disabled."
+            }
+        )
+    }
+
+    private var securitySection: some View {
+        Section {
+            Toggle(isOn: biometricLockBinding) {
+                Label("Require \(authAvailability.label) to Unlock", systemImage: authAvailability.symbolName)
+            }
+            .disabled(authAvailability == .unavailable || isTogglingAppLock)
+
+            Toggle(isOn: readOnlyBinding) {
+                HStack(spacing: 8) {
+                    Label("Read-Only Mode", systemImage: "lock.fill")
+                    if appState.isReadOnly {
+                        Pill(text: "ON", tint: Theme.Color.paused)
+                    }
+                }
+            }
+        } header: {
+            Text("Security")
+        } footer: {
+            if authAvailability == .unavailable {
+                Text("Set a device passcode in iOS Settings to enable App Lock. Read-only mode blocks all mutating actions across Longshore.")
+            } else {
+                Text("App Lock requires \(authAvailability.label) (or your device passcode) on launch and after backgrounding. Read-only mode blocks all mutating actions across Longshore.")
             }
         }
     }
@@ -263,6 +326,10 @@ struct MoreView: View {
     }
 
     private func runSystemPrune() async {
+        guard !appState.isReadOnly else {
+            toastMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         isPruning = true
         errorMessage = nil

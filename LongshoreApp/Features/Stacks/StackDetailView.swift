@@ -161,11 +161,11 @@ struct StackDetailView: View {
     }
 
     private var canWrite: Bool {
-        appState.capabilities.contains(.stacksWrite)
+        appState.capabilities.contains(.stacksWrite) && !appState.isReadOnly
     }
 
     private var canUpdate: Bool {
-        appState.capabilities.contains(.stackUpdate)
+        appState.capabilities.contains(.stackUpdate) && !appState.isReadOnly
     }
 
     private var actionBar: some View {
@@ -257,10 +257,12 @@ struct StackDetailView: View {
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.Color.accent)
+                } else if appState.isReadOnly {
+                    Pill(text: "Read-only", tint: Theme.Color.paused, systemImage: "lock.fill")
                 }
             }
 
-            if !canWrite && model.composeYAML.isEmpty {
+            if !appState.capabilities.contains(.stacksWrite) && model.composeYAML.isEmpty {
                 Card {
                     Text("This stack is grouped read-only from container Compose labels. Compose files cannot be viewed or edited directly over the Docker Engine API.")
                         .font(.caption)
@@ -301,16 +303,28 @@ struct StackDetailView: View {
     }
 
     private func setRunning(_ running: Bool) async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         await model.setRunning(running, client: client)
     }
 
     private func restart() async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         await model.restart(client: client)
     }
 
     private func update() async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         await model.update(
             client: client,
@@ -320,6 +334,10 @@ struct StackDetailView: View {
     }
 
     private func saveCompose() async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         if await model.saveCompose(client: client) {
             isEditingYAML = false

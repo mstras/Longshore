@@ -41,7 +41,7 @@ struct VolumesView: View {
         )
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if !volumes.isEmpty {
+                if !volumes.isEmpty && !appState.isReadOnly {
                     Button {
                         confirmPrune = true
                     } label: {
@@ -103,10 +103,12 @@ struct VolumesView: View {
                             volumeCard(volume)
                                 .pointerHover()
                                 .contextMenu {
-                                    Button(role: .destructive) {
-                                        volumeToDelete = volume
-                                    } label: {
-                                        Label("Delete Volume", systemImage: "trash")
+                                    if !appState.isReadOnly {
+                                        Button(role: .destructive) {
+                                            volumeToDelete = volume
+                                        } label: {
+                                            Label("Delete Volume", systemImage: "trash")
+                                        }
                                     }
                                 }
                         }
@@ -144,9 +146,11 @@ struct VolumesView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                volumeToDelete = volume
-                            } label: { Label("Delete", systemImage: "trash") }
+                            if !appState.isReadOnly {
+                                Button(role: .destructive) {
+                                    volumeToDelete = volume
+                                } label: { Label("Delete", systemImage: "trash") }
+                            }
                         }
                 }
             }
@@ -192,6 +196,10 @@ struct VolumesView: View {
     }
 
     private func remove(_ volume: DockerVolume) async {
+        guard !appState.isReadOnly else {
+            toastMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         do {
             try await client.removeVolume(name: volume.name)
@@ -205,6 +213,10 @@ struct VolumesView: View {
     }
 
     private func prune() async {
+        guard !appState.isReadOnly else {
+            toastMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         do {
             let summary = try await client.pruneVolumes()
@@ -303,7 +315,7 @@ struct NetworksView: View {
                             networkCard(network)
                                 .pointerHover()
                                 .contextMenu {
-                                    if !network.isBuiltIn {
+                                    if !network.isBuiltIn && !appState.isReadOnly {
                                         Button(role: .destructive) {
                                             networkToDelete = network
                                         } label: {
@@ -346,7 +358,7 @@ struct NetworksView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .swipeActions(edge: .trailing) {
-                            if !network.isBuiltIn {
+                            if !network.isBuiltIn && !appState.isReadOnly {
                                 Button(role: .destructive) {
                                     networkToDelete = network
                                 } label: { Label("Delete", systemImage: "trash") }
@@ -401,6 +413,10 @@ struct NetworksView: View {
     }
 
     private func remove(_ network: DockerNetwork) async {
+        guard !appState.isReadOnly else {
+            toastMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         do {
             try await client.removeNetwork(id: network.id)

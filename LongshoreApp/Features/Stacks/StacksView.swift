@@ -125,7 +125,7 @@ struct StacksView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .swipeActions(edge: .trailing) {
-                        if appState.capabilities.contains(.stacksWrite) {
+                        if appState.capabilities.contains(.stacksWrite) && !appState.isReadOnly {
                             Button {
                                 Task { await restart(stack) }
                             } label: { Label("Restart", systemImage: "arrow.clockwise") }
@@ -199,7 +199,7 @@ struct StacksView: View {
 
                 Spacer()
 
-                if appState.capabilities.contains(.stacksWrite) {
+                if appState.capabilities.contains(.stacksWrite) && !appState.isReadOnly {
                     Button {
                         Haptics.impact(.light)
                         Task { await toggle(stack) }
@@ -235,11 +235,19 @@ struct StacksView: View {
     }
 
     private func toggle(_ stack: ComposeStack) async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         await model.toggle(stack, client: client)
     }
 
     private func restart(_ stack: ComposeStack) async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         await model.restart(stack, client: client)
     }

@@ -641,6 +641,9 @@ struct DashboardView: View {
                         .foregroundStyle(Theme.Color.running)
                 }
             }
+            if appState.isReadOnly {
+                Pill(text: "READ-ONLY", tint: Theme.Color.paused, systemImage: "lock.fill")
+            }
             if appState.isDemoMode {
                 Spacer()
                 Pill(text: "DEMO", tint: Theme.Color.accent)

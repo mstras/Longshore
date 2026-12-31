@@ -132,6 +132,15 @@ enum ContainerRoute: Hashable {
 @MainActor
 @Observable
 final class AppState {
+    static let readOnlyKey = "longshore.security.readOnly"
+    static let readOnlyMessage = "Read-only mode is on."
+
+    var isReadOnly: Bool = UserDefaults.standard.bool(forKey: AppState.readOnlyKey) {
+        didSet {
+            UserDefaults.standard.set(isReadOnly, forKey: AppState.readOnlyKey)
+        }
+    }
+
     var servers: [Server] = []
     var selectedServerID: UUID?
     private(set) var client: (any ContainerBackend)?

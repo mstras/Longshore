@@ -121,7 +121,7 @@ struct CreateContainerView: View {
                     } else {
                         Button("Create") { Task { await submit() } }
                             .fontWeight(.semibold)
-                            .disabled(!model.spec.isValid)
+                            .disabled(!model.spec.isValid || appState.isReadOnly)
                     }
                 }
             }
@@ -200,6 +200,10 @@ struct CreateContainerView: View {
     }
 
     private func submit() async {
+        guard !appState.isReadOnly else {
+            model.errorMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         if await model.create(client) {
             onCreated?()

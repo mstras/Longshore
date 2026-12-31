@@ -295,9 +295,11 @@ struct ImagesView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            imageToDelete = image
-                        } label: { Label("Delete", systemImage: "trash") }
+                        if !appState.isReadOnly {
+                            Button(role: .destructive) {
+                                imageToDelete = image
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
                     }
                 }
             }
@@ -319,35 +321,37 @@ struct ImagesView: View {
                 .plainToolbarChrome()
             }
             ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: Theme.Spacing.md) {
-                    if !model.unusedImages.isEmpty {
-                        Menu {
-                            Button {
-                                pendingPruneAll = false
-                                confirmPrune = true
+                if !appState.isReadOnly {
+                    HStack(spacing: Theme.Spacing.md) {
+                        if !model.unusedImages.isEmpty {
+                            Menu {
+                                Button {
+                                    pendingPruneAll = false
+                                    confirmPrune = true
+                                } label: {
+                                    Label("Prune Dangling Images", systemImage: "trash.slash")
+                                }
+                                Button(role: .destructive) {
+                                    pendingPruneAll = true
+                                    confirmPrune = true
+                                } label: {
+                                    Label("Prune Unused Images", systemImage: "trash")
+                                }
                             } label: {
-                                Label("Prune Dangling Images", systemImage: "trash.slash")
+                                Image(systemName: "trash.slash")
                             }
-                            Button(role: .destructive) {
-                                pendingPruneAll = true
-                                confirmPrune = true
-                            } label: {
-                                Label("Prune Unused Images", systemImage: "trash")
-                            }
+                            .hoverEffect(.highlight)
+                            .accessibilityLabel("Prune images")
+                        }
+                        Button {
+                            pullReference = ""
+                            showingPull = true
                         } label: {
-                            Image(systemName: "trash.slash")
+                            Image(systemName: "arrow.down.circle")
                         }
                         .hoverEffect(.highlight)
-                        .accessibilityLabel("Prune images")
+                        .accessibilityLabel("Pull image")
                     }
-                    Button {
-                        pullReference = ""
-                        showingPull = true
-                    } label: {
-                        Image(systemName: "arrow.down.circle")
-                    }
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("Pull image")
                 }
             }
             .plainToolbarChrome()
@@ -501,6 +505,11 @@ struct ImagesView: View {
                         ProgressView()
                     } else {
                         Button("Pull") {
+                            guard !appState.isReadOnly else {
+                                model.statusMessage = AppState.readOnlyMessage
+                                showingPull = false
+                                return
+                            }
                             Task {
                                 guard let client = appState.client else { return }
                                 if await model.pull(
@@ -514,7 +523,7 @@ struct ImagesView: View {
                             }
                         }
                         .fontWeight(.semibold)
-                        .disabled(pullReference.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(pullReference.trimmingCharacters(in: .whitespaces).isEmpty || appState.isReadOnly)
                     }
                 }
             }
@@ -532,6 +541,10 @@ struct ImagesView: View {
     }
 
     private func runPrune(all: Bool) async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         await model.prune(
             client,
@@ -542,6 +555,10 @@ struct ImagesView: View {
     }
 
     private func runDelete(_ image: DockerImage) async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         await model.remove(image, client: client)
         if appState.selectedImage?.id == image.id {
@@ -577,17 +594,19 @@ struct ImageDetailView: View {
                 metadataCard
                 usageSection
 
-                Button(role: .destructive) {
-                    confirmDelete = true
-                } label: {
-                    Label("Delete Image", systemImage: "trash.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                if !appState.isReadOnly {
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        Label("Delete Image", systemImage: "trash.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.Color.error)
+                    .pointerHover(cornerRadius: Theme.Radius.md)
                 }
-                .buttonStyle(.bordered)
-                .tint(Theme.Color.error)
-                .pointerHover(cornerRadius: Theme.Radius.md)
             }
             .padding(.horizontal, Theme.Layout.horizontalPadding(for: horizontalSizeClass))
             .padding(.top, Theme.Spacing.xs)
@@ -736,6 +755,10 @@ struct ImageDetailView: View {
     }
 
     private func deleteImage() async {
+        guard !appState.isReadOnly else {
+            toastMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         errorMessage = nil
         do {

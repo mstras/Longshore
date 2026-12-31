@@ -185,7 +185,9 @@ struct ContainersView: View {
     private var containerCore: some View {
         ZStack(alignment: .bottomTrailing) {
             contentList
-            floatingAddButton
+            if !appState.isReadOnly {
+                floatingAddButton
+            }
         }
         .background(ScreenBackground())
         .navigationTitle("Containers")
@@ -320,6 +322,17 @@ struct ContainersView: View {
                     .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+            } else if appState.isReadOnly {
+                HStack {
+                    Pill(text: "READ-ONLY", tint: Theme.Color.paused, systemImage: "lock.fill")
+                    Text("Changes are disabled.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } else if appState.capabilities.contains(.containerUpdates) && model.updatesAvailableCount > 0 && model.filter != .stopped {
                 updateAllBanner
                     .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
@@ -369,33 +382,37 @@ struct ContainersView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        if !container.state.isRunning {
-                            Button {
-                                Task { await act(.start, container) }
-                            } label: { Label("Start", systemImage: "play.fill") }
-                            .tint(Theme.Color.running)
-                        }
-                        if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
-                            Button {
-                                Task { await runUpdate(container) }
-                            } label: { Label("Update", systemImage: "arrow.up.circle.fill") }
-                            .tint(Theme.Color.accent)
-                            .disabled(isUpdating)
+                        if !appState.isReadOnly {
+                            if !container.state.isRunning {
+                                Button {
+                                    Task { await act(.start, container) }
+                                } label: { Label("Start", systemImage: "play.fill") }
+                                .tint(Theme.Color.running)
+                            }
+                            if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
+                                Button {
+                                    Task { await runUpdate(container) }
+                                } label: { Label("Update", systemImage: "arrow.up.circle.fill") }
+                                .tint(Theme.Color.accent)
+                                .disabled(isUpdating)
+                            }
                         }
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if container.state.isRunning {
-                            Button(role: .destructive) {
-                                Task { await act(.stop, container) }
-                            } label: { Label("Stop", systemImage: "stop.fill") }
-                            Button {
-                                Task { await act(.restart, container) }
-                            } label: { Label("Restart", systemImage: "arrow.clockwise") }
-                            .tint(Theme.Color.paused)
-                        } else {
-                            Button(role: .destructive) {
-                                containerToRemove = container
-                            } label: { Label("Remove", systemImage: "trash") }
+                        if !appState.isReadOnly {
+                            if container.state.isRunning {
+                                Button(role: .destructive) {
+                                    Task { await act(.stop, container) }
+                                } label: { Label("Stop", systemImage: "stop.fill") }
+                                Button {
+                                    Task { await act(.restart, container) }
+                                } label: { Label("Restart", systemImage: "arrow.clockwise") }
+                                .tint(Theme.Color.paused)
+                            } else {
+                                Button(role: .destructive) {
+                                    containerToRemove = container
+                                } label: { Label("Remove", systemImage: "trash") }
+                            }
                         }
                     }
                     .contextMenu {
@@ -411,46 +428,49 @@ struct ContainersView: View {
                                 Label("View Logs", systemImage: "doc.plaintext")
                             }
                         }
-                        if container.state.isRunning {
-                            if appState.capabilities.contains(.exec) {
-                                Button {
-                                    if isEmbeddedInSplit {
-                                        appState.selectedContainer = container
-                                        appState.pendingContainerRoute = .terminal
-                                    } else {
-                                        quickTerminalTarget = container
-                                    }
-                                } label: {
-                                    Label("Open Terminal", systemImage: "terminal")
+                        if container.state.isRunning && appState.capabilities.contains(.exec) {
+                            Button {
+                                if isEmbeddedInSplit {
+                                    appState.selectedContainer = container
+                                    appState.pendingContainerRoute = .terminal
+                                } else {
+                                    quickTerminalTarget = container
+                                }
+                            } label: {
+                                Label("Open Terminal", systemImage: "terminal")
+                            }
+                        }
+                        if !appState.isReadOnly {
+                            if container.state.isRunning {
+                                Divider()
+                                Button { Task { await act(.restart, container) } } label: {
+                                    Label("Restart", systemImage: "arrow.clockwise")
+                                }
+                                Button { Task { await act(.pause, container) } } label: {
+                                    Label("Pause", systemImage: "pause.fill")
+                                }
+                                Button(role: .destructive) { Task { await act(.stop, container) } } label: {
+                                    Label("Stop", systemImage: "stop.fill")
+                                }
+                            } else {
+                                Divider()
+                                Button { Task { await act(.start, container) } } label: {
+                                    Label("Start", systemImage: "play.fill")
                                 }
                             }
+                            if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
+                                Button { Task { await runUpdate(container) } } label: {
+                                    Label("Update Image", systemImage: "arrow.up.circle")
+                                }
+                                .disabled(isUpdating)
+                            }
                             Divider()
-                            Button { Task { await act(.restart, container) } } label: {
-                                Label("Restart", systemImage: "arrow.clockwise")
+                            Button { duplicateTarget = container } label: {
+                                Label("Duplicate / Recreate", systemImage: "plus.square.on.square")
                             }
-                            Button { Task { await act(.pause, container) } } label: {
-                                Label("Pause", systemImage: "pause.fill")
+                            Button(role: .destructive) { containerToRemove = container } label: {
+                                Label("Remove", systemImage: "trash")
                             }
-                            Button(role: .destructive) { Task { await act(.stop, container) } } label: {
-                                Label("Stop", systemImage: "stop.fill")
-                            }
-                        } else {
-                            Button { Task { await act(.start, container) } } label: {
-                                Label("Start", systemImage: "play.fill")
-                            }
-                        }
-                        if appState.capabilities.contains(.containerUpdates) && container.updateAvailable {
-                            Button { Task { await runUpdate(container) } } label: {
-                                Label("Update Image", systemImage: "arrow.up.circle")
-                            }
-                            .disabled(isUpdating)
-                        }
-                        Divider()
-                        Button { duplicateTarget = container } label: {
-                            Label("Duplicate / Recreate", systemImage: "plus.square.on.square")
-                        }
-                        Button(role: .destructive) { containerToRemove = container } label: {
-                            Label("Remove", systemImage: "trash")
                         }
                     }
                 }
@@ -650,6 +670,10 @@ struct ContainersView: View {
     }
 
     private func runUpdate(_ container: DockerContainer) async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         model.errorMessage = nil
         await UpdateCoordinator.shared.startContainerUpdate(
@@ -661,6 +685,10 @@ struct ContainersView: View {
     }
 
     private func runUpdateAll() async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         model.errorMessage = nil
         let targets = model.containers.filter(\.updateAvailable)
@@ -680,6 +708,10 @@ struct ContainersView: View {
     }
 
     private func act(_ action: ContainerAction, _ container: DockerContainer) async {
+        guard !appState.isReadOnly else {
+            model.statusMessage = AppState.readOnlyMessage
+            return
+        }
         guard let client = appState.client else { return }
         await model.perform(action, on: container, client: client)
     }

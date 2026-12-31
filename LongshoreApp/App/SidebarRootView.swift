@@ -102,6 +102,13 @@ struct SidebarRootView: View {
                     environmentSwitcherRow
                         .listRowBackground(Color.clear)
                 }
+                if appState.isReadOnly {
+                    HStack {
+                        Pill(text: "READ-ONLY", tint: Theme.Color.paused, systemImage: "lock.fill")
+                        Spacer()
+                    }
+                    .listRowBackground(Color.clear)
+                }
             }
 
             Section {

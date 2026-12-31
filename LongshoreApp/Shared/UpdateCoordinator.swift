@@ -143,6 +143,16 @@ final class UpdateCoordinator {
     ) async {
         let serverKey = Self.serverKey(for: client)
         let envKey = client.environmentID
+        guard !UserDefaults.standard.bool(forKey: AppState.readOnlyKey) else {
+            lastOutcome = UpdateOutcome(
+                id: UUID(),
+                kind: .softPending,
+                serverID: serverKey,
+                environmentID: envKey,
+                message: AppState.readOnlyMessage
+            )
+            return
+        }
         guard !isUpdating(serverID: serverKey, environmentID: envKey) else { return }
 
         let handle = OperationActivityManager.shared.start(
@@ -183,6 +193,16 @@ final class UpdateCoordinator {
     ) async {
         let serverKey = Self.serverKey(for: client)
         let envKey = client.environmentID
+        guard !UserDefaults.standard.bool(forKey: AppState.readOnlyKey) else {
+            lastOutcome = UpdateOutcome(
+                id: UUID(),
+                kind: .softPending,
+                serverID: serverKey,
+                environmentID: envKey,
+                message: AppState.readOnlyMessage
+            )
+            return
+        }
         guard !isUpdating(serverID: serverKey, environmentID: envKey) else { return }
 
         let total = max(targets.count, 1)
