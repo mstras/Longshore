@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MoreView: View {
     enum Mode {
@@ -9,11 +10,18 @@ struct MoreView: View {
     @Environment(AppState.self) private var appState
     @AppStorage("longshore.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("longshore.pollInterval") private var pollInterval: Double = 2.0
+    @AppStorage(NotificationSettings.enabledKey) private var notificationsEnabled = false
+    @AppStorage(NotificationSettings.alertHealthKey) private var alertHealth = true
+    @AppStorage(NotificationSettings.alertUpdatesKey) private var alertUpdates = true
+    @AppStorage(NotificationSettings.lastCheckDateKey) private var lastCheckTimestamp: Double = 0
+    @AppStorage(NotificationSettings.lastCheckSummaryKey) private var lastCheckSummary = ""
 
     var mode: Mode = .full
 
     @State private var confirmSystemPrune = false
     @State private var isPruning = false
+    @State private var isCheckingNotifications = false
+    @State private var notificationsDenied = false
     @State private var toastMessage: String?
     @State private var errorMessage: String?
 
@@ -83,6 +91,8 @@ struct MoreView: View {
                     }
                 }
 
+                notificationsSection
+
                 if mode == .full {
                     Section("Connection") {
                         NavigationLink {
@@ -120,6 +130,135 @@ struct MoreView: View {
                 Text("Removes stopped containers, unused networks, and dangling images on \(appState.currentEnvironmentName).")
             }
             .toast($toastMessage)
+            .task {
+                guard notificationsEnabled else { return }
+                NotificationManager.shared.installForegroundDelegate()
+                let status = await NotificationManager.shared.authorizationStatus()
+                notificationsDenied = (status == .denied)
+            }
+        }
+    }
+
+    private var supportsBackgroundAlerts: Bool {
+        appState.isDemoMode || appState.selectedServer?.backendKind == .dockhand
+    }
+
+    private var notificationsBinding: Binding<Bool> {
+        Binding(
+            get: { notificationsEnabled },
+            set: { newValue in
+                if newValue {
+                    Task { await enableNotifications() }
+                } else {
+                    notificationsEnabled = false
+                    notificationsDenied = false
+                    BackgroundRefreshManager.shared.cancelPending()
+                }
+            }
+        )
+    }
+
+    private var notificationsSection: some View {
+        Section {
+            if supportsBackgroundAlerts {
+                Toggle("Background Alerts", isOn: notificationsBinding)
+
+                if notificationsDenied {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Notification permission is disabled in iOS Settings.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.Color.error)
+                        Button("Open iOS Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                if notificationsEnabled {
+                    Toggle("Down & Unhealthy Hosts", isOn: $alertHealth)
+                    Toggle("Updates Available", isOn: $alertUpdates)
+
+                    Button {
+                        Task { await runCheckNow(showToast: true) }
+                    } label: {
+                        HStack {
+                            Label("Run Check Now", systemImage: "arrow.clockwise")
+                            Spacer()
+                            if isCheckingNotifications {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(isCheckingNotifications)
+
+                    Button {
+                        Task {
+                            let sent = await NotificationManager.shared.sendTestNotification()
+                            if sent {
+                                Haptics.notify(.success)
+                                toastMessage = "Test notification sent."
+                            } else {
+                                notificationsDenied = true
+                                Haptics.notify(.error)
+                            }
+                        }
+                    } label: {
+                        Label("Send Test Notification", systemImage: "bell.badge")
+                    }
+                }
+            } else {
+                Text("Background fleet alerts are currently available for Dockhand servers.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            if supportsBackgroundAlerts {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("iOS schedules background checks opportunistically to alert you when hosts go offline, containers become unhealthy, or new updates appear.")
+                    if !lastCheckSummary.isEmpty {
+                        if lastCheckTimestamp > 0 {
+                            let date = Date(timeIntervalSince1970: lastCheckTimestamp)
+                            Text("Last check (\(date.formatted(date: .abbreviated, time: .shortened))): \(lastCheckSummary)")
+                        } else {
+                            Text("Last check: \(lastCheckSummary)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func enableNotifications() async {
+        let granted = await NotificationManager.shared.requestAuthorization()
+        if granted {
+            notificationsEnabled = true
+            notificationsDenied = false
+            BackgroundRefreshManager.shared.scheduleIfEnabled()
+            Haptics.notify(.success)
+            await runCheckNow(showToast: false)
+        } else {
+            notificationsEnabled = false
+            notificationsDenied = true
+            BackgroundRefreshManager.shared.cancelPending()
+            Haptics.notify(.error)
+        }
+    }
+
+    private func runCheckNow(showToast: Bool) async {
+        isCheckingNotifications = true
+        defer { isCheckingNotifications = false }
+        let result = await BackgroundRefreshManager.shared.runHealthCheck(
+            demoMode: appState.isDemoMode,
+            clientOverride: appState.client
+        )
+        if showToast {
+            toastMessage = result.summary
         }
     }
 

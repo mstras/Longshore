@@ -24,6 +24,14 @@
     <true/>
     <key>NSSupportsLiveActivities</key>
     <true/>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>fetch</string>
+    </array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+        <string>pro.longshore.refresh</string>
+    </array>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
     <key>UIApplicationSupportsIndirectInputEvents</key>
