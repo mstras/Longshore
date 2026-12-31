@@ -27,6 +27,7 @@ final class DashboardModel {
     private var lastStatsTimestamp: Date?
     private var pollTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
+    private var seedTask: Task<Void, Never>?
     private var loadedKey: String?
     private var activePollKey: String?
 
@@ -42,6 +43,8 @@ final class DashboardModel {
             pollTask = nil
             streamTask?.cancel()
             streamTask = nil
+            seedTask?.cancel()
+            seedTask = nil
             resetLiveSeries()
             loadedKey = key
         }
@@ -51,6 +54,8 @@ final class DashboardModel {
             // the SSE stream resolves host CPU/mem without blocking on all 9 hosts.
             streamTask?.cancel()
             streamTask = nil
+            seedTask?.cancel()
+            seedTask = nil
             self.info = nil
             isLoading = containers.isEmpty
             isMeasuringHost = (usage == nil)
@@ -61,6 +66,17 @@ final class DashboardModel {
                     stopAfterCurrentEnvMetrics: false,
                     onUpdate: onUpdate
                 )
+            }
+
+            // Seed full counts concurrently from the aggregate endpoint (no
+            // `loading` flags, all keys present) without blocking initial paint.
+            seedTask = Task { [weak self] in
+                guard let seed = try? await client.dashboardStats(),
+                      !Task.isCancelled,
+                      let self,
+                      self.loadedKey == key else { return }
+                self.applyDashboardStats(seed)
+                onUpdate?()
             }
 
             let cachedCPU = hostCPUCount
@@ -167,6 +183,8 @@ final class DashboardModel {
         pollTask = nil
         streamTask?.cancel()
         streamTask = nil
+        seedTask?.cancel()
+        seedTask = nil
         isPolling = false
         isMeasuringHost = false
     }

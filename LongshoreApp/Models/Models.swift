@@ -996,6 +996,52 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
     var metrics: HostMetrics = .init()
     var loading: LoadingFlags? = nil
 
+    // Non-persisted JSON key presence flags (default true so aggregate, demo,
+    // and manually-built instances adopt all fields). Excluded from Equatable/Hashable.
+    var containersPresent = true
+    var imagesPresent = true
+    var volumesPresent = true
+    var networksPresent = true
+    var stacksPresent = true
+    var containersSizePresent = true
+    var buildCacheSizePresent = true
+
+    static func == (lhs: DashboardEnvironmentStats, rhs: DashboardEnvironmentStats) -> Bool {
+        lhs.id == rhs.id
+            && lhs.name == rhs.name
+            && lhs.host == rhs.host
+            && lhs.connectionType == rhs.connectionType
+            && lhs.icon == rhs.icon
+            && lhs.online == rhs.online
+            && lhs.containers == rhs.containers
+            && lhs.images == rhs.images
+            && lhs.volumes == rhs.volumes
+            && lhs.networks == rhs.networks
+            && lhs.stacks == rhs.stacks
+            && lhs.containersSize == rhs.containersSize
+            && lhs.buildCacheSize == rhs.buildCacheSize
+            && lhs.metrics == rhs.metrics
+            && lhs.loading == rhs.loading
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(name)
+        hasher.combine(host)
+        hasher.combine(connectionType)
+        hasher.combine(icon)
+        hasher.combine(online)
+        hasher.combine(containers)
+        hasher.combine(images)
+        hasher.combine(volumes)
+        hasher.combine(networks)
+        hasher.combine(stacks)
+        hasher.combine(containersSize)
+        hasher.combine(buildCacheSize)
+        hasher.combine(metrics)
+        hasher.combine(loading)
+    }
+
     /// True once real host metrics have landed (distinguishes early stub
     /// events from measured CPU/memory samples).
     var hasMetrics: Bool {
@@ -1009,8 +1055,9 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
     }
 
     /// Merges an incoming SSE/JSON update with a previously stored snapshot.
-    /// Always adopts fresh `online` and `metrics` (when present), while only
-    /// overwriting count/size fields when `incoming.isCountsResolved` is true.
+    /// Adopts each resource/size field whenever the incoming JSON frame carried
+    /// that key (so partial SSE frames delivering images and stacks separately
+    /// accumulate cleanly without absent fields wiping good values).
     func merged(with incoming: DashboardEnvironmentStats) -> DashboardEnvironmentStats {
         var result = self
         if !incoming.name.isEmpty { result.name = incoming.name }
@@ -1021,16 +1068,14 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
         if incoming.hasMetrics || !incoming.online {
             result.metrics = incoming.metrics
         }
-        if incoming.isCountsResolved {
-            result.containers = incoming.containers
-            result.images = incoming.images
-            result.volumes = incoming.volumes
-            result.networks = incoming.networks
-            result.stacks = incoming.stacks
-            result.containersSize = incoming.containersSize
-            result.buildCacheSize = incoming.buildCacheSize
-            result.loading = incoming.loading
-        }
+        if incoming.containersPresent     { result.containers     = incoming.containers }
+        if incoming.imagesPresent         { result.images         = incoming.images }
+        if incoming.volumesPresent        { result.volumes        = incoming.volumes }
+        if incoming.networksPresent       { result.networks       = incoming.networks }
+        if incoming.stacksPresent         { result.stacks         = incoming.stacks }
+        if incoming.containersSizePresent { result.containersSize = incoming.containersSize }
+        if incoming.buildCacheSizePresent { result.buildCacheSize = incoming.buildCacheSize }
+        if let ld = incoming.loading      { result.loading        = ld }
         return result
     }
 
@@ -1115,17 +1160,37 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
         connectionType = str(["connectionType", "type"])
         icon = str(["icon"])
         online = (try? c.decode(Bool.self, forKey: FlexKey("online"))) ?? true
-        containers = (try? c.decode(ContainerCounts.self, forKey: FlexKey("containers"))) ?? .init()
-        images = (try? c.decode(ResourceSummary.self, forKey: FlexKey("images"))) ?? .init()
-        volumes = (try? c.decode(ResourceSummary.self, forKey: FlexKey("volumes"))) ?? .init()
-        networks = (try? c.decode(NetworkSummary.self, forKey: FlexKey("networks"))) ?? .init()
-        stacks = (try? c.decode(StackSummary.self, forKey: FlexKey("stacks"))) ?? .init()
-        containersSize = (try? c.decode(Double.self, forKey: FlexKey("containersSize")))
+
+        let containersDecoded = try? c.decode(ContainerCounts.self, forKey: FlexKey("containers"))
+        containers = containersDecoded ?? .init()
+        containersPresent = (containersDecoded != nil)
+
+        let imagesDecoded = try? c.decode(ResourceSummary.self, forKey: FlexKey("images"))
+        images = imagesDecoded ?? .init()
+        imagesPresent = (imagesDecoded != nil)
+
+        let volumesDecoded = try? c.decode(ResourceSummary.self, forKey: FlexKey("volumes"))
+        volumes = volumesDecoded ?? .init()
+        volumesPresent = (volumesDecoded != nil)
+
+        let networksDecoded = try? c.decode(NetworkSummary.self, forKey: FlexKey("networks"))
+        networks = networksDecoded ?? .init()
+        networksPresent = (networksDecoded != nil)
+
+        let stacksDecoded = try? c.decode(StackSummary.self, forKey: FlexKey("stacks"))
+        stacks = stacksDecoded ?? .init()
+        stacksPresent = (stacksDecoded != nil)
+
+        let containersSizeDecoded = (try? c.decode(Double.self, forKey: FlexKey("containersSize")))
             ?? (try? c.decode(Int.self, forKey: FlexKey("containersSize"))).map { Double($0) }
-            ?? 0
-        buildCacheSize = (try? c.decode(Double.self, forKey: FlexKey("buildCacheSize")))
+        containersSize = containersSizeDecoded ?? 0
+        containersSizePresent = (containersSizeDecoded != nil)
+
+        let buildCacheSizeDecoded = (try? c.decode(Double.self, forKey: FlexKey("buildCacheSize")))
             ?? (try? c.decode(Int.self, forKey: FlexKey("buildCacheSize"))).map { Double($0) }
-            ?? 0
+        buildCacheSize = buildCacheSizeDecoded ?? 0
+        buildCacheSizePresent = (buildCacheSizeDecoded != nil)
+
         metrics = (try? c.decode(HostMetrics.self, forKey: FlexKey("metrics"))) ?? .init()
         loading = try? c.decode(LoadingFlags.self, forKey: FlexKey("loading"))
     }
