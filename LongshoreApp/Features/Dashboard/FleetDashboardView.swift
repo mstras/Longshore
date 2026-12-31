@@ -156,17 +156,7 @@ final class FleetDashboardModel {
 
     private func merge(_ incoming: DashboardEnvironmentStats) {
         if let existing = entriesByID[incoming.id] {
-            var updated = incoming
-            if updated.name.isEmpty { updated.name = existing.name }
-            if updated.host == nil { updated.host = existing.host }
-            if updated.connectionType == nil { updated.connectionType = existing.connectionType }
-            if updated.icon == nil { updated.icon = existing.icon }
-            // Keep previously measured host metrics if an early stub frame arrives
-            // while an online host is being re-sampled during a refresh.
-            if updated.online && !updated.hasMetrics && existing.hasMetrics {
-                updated.metrics = existing.metrics
-            }
-            entriesByID[incoming.id] = updated
+            entriesByID[incoming.id] = existing.merged(with: incoming)
         } else {
             entriesByID[incoming.id] = incoming
             // Append new environments at the end during streaming to avoid

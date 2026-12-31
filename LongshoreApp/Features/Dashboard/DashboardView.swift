@@ -193,6 +193,7 @@ final class DashboardModel {
         let targetID = client.environmentID
         var receivedTarget = false
         var receivedMetrics = false
+        var receivedCounts = false
 
         if let stream = client.dashboardStatsStream() {
             do {
@@ -204,6 +205,9 @@ final class DashboardModel {
                         if entry.hasMetrics || !entry.online {
                             receivedMetrics = true
                         }
+                        if entry.isCountsResolved || !entry.online {
+                            receivedCounts = true
+                        }
                         applyDashboardStats(entry)
                         onUpdate?()
                         if stopAfterCurrentEnvMetrics && receivedMetrics {
@@ -213,15 +217,20 @@ final class DashboardModel {
                 }
             } catch {
                 if Task.isCancelled { return }
-                if !receivedMetrics, let dash = try? await client.dashboardStats(), !Task.isCancelled {
+                let needsFallback = !receivedMetrics || (!stopAfterCurrentEnvMetrics && !receivedCounts)
+                if needsFallback, let dash = try? await client.dashboardStats(), !Task.isCancelled {
                     applyDashboardStats(dash)
                     onUpdate?()
                     receivedMetrics = true
+                    if dash.isCountsResolved || !dash.online {
+                        receivedCounts = true
+                    }
                 }
             }
         }
 
-        if !Task.isCancelled && !receivedMetrics {
+        let needsPostStreamFallback = !receivedMetrics || (!stopAfterCurrentEnvMetrics && !receivedCounts)
+        if !Task.isCancelled && needsPostStreamFallback {
             if let dash = try? await client.dashboardStats(), !Task.isCancelled {
                 applyDashboardStats(dash)
                 onUpdate?()
@@ -275,7 +284,11 @@ final class DashboardModel {
     }
 
     private func applyDashboardStats(_ dash: DashboardEnvironmentStats) {
-        self.dashboardStats = dash
+        if let existing = self.dashboardStats {
+            self.dashboardStats = existing.merged(with: dash)
+        } else {
+            self.dashboardStats = dash
+        }
         if dash.hasMetrics {
             let host = HostUsage(
                 cpuPercent: dash.metrics.cpuPercent,

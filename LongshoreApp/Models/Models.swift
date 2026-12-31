@@ -934,6 +934,52 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
         }
     }
 
+    struct LoadingFlags: Decodable, Hashable, Sendable {
+        var containers: Bool = false
+        var images: Bool = false
+        var volumes: Bool = false
+        var networks: Bool = false
+        var stacks: Bool = false
+        var diskUsage: Bool = false
+        var topContainers: Bool = false
+
+        var hasAnyLoading: Bool {
+            containers || images || volumes || networks || stacks || diskUsage || topContainers
+        }
+
+        init(
+            containers: Bool = false,
+            images: Bool = false,
+            volumes: Bool = false,
+            networks: Bool = false,
+            stacks: Bool = false,
+            diskUsage: Bool = false,
+            topContainers: Bool = false
+        ) {
+            self.containers = containers
+            self.images = images
+            self.volumes = volumes
+            self.networks = networks
+            self.stacks = stacks
+            self.diskUsage = diskUsage
+            self.topContainers = topContainers
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: FlexKey.self)
+            func flag(_ key: String) -> Bool {
+                (try? c.decode(Bool.self, forKey: FlexKey(key))) ?? false
+            }
+            containers = flag("containers")
+            images = flag("images")
+            volumes = flag("volumes")
+            networks = flag("networks")
+            stacks = flag("stacks")
+            diskUsage = flag("diskUsage")
+            topContainers = flag("topContainers")
+        }
+    }
+
     var id: String
     var name: String = ""
     var host: String? = nil
@@ -948,11 +994,44 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
     var containersSize: Double = 0
     var buildCacheSize: Double = 0
     var metrics: HostMetrics = .init()
+    var loading: LoadingFlags? = nil
 
     /// True once real host metrics have landed (distinguishes early stub
     /// events from measured CPU/memory samples).
     var hasMetrics: Bool {
         metrics.memoryTotal > 0 || metrics.memoryUsed > 0 || metrics.cpuPercent > 0 || metrics.memoryPercent > 0
+    }
+
+    /// True when count/size fields are resolved (`loading` absent or all flags false).
+    /// False on Dockhand `environments`/`partial` SSE frames whose counts are still loading.
+    var isCountsResolved: Bool {
+        !(loading?.hasAnyLoading ?? false)
+    }
+
+    /// Merges an incoming SSE/JSON update with a previously stored snapshot.
+    /// Always adopts fresh `online` and `metrics` (when present), while only
+    /// overwriting count/size fields when `incoming.isCountsResolved` is true.
+    func merged(with incoming: DashboardEnvironmentStats) -> DashboardEnvironmentStats {
+        var result = self
+        if !incoming.name.isEmpty { result.name = incoming.name }
+        if let host = incoming.host, !host.isEmpty { result.host = host }
+        if let type = incoming.connectionType, !type.isEmpty { result.connectionType = type }
+        if let icon = incoming.icon, !icon.isEmpty { result.icon = icon }
+        result.online = incoming.online
+        if incoming.hasMetrics || !incoming.online {
+            result.metrics = incoming.metrics
+        }
+        if incoming.isCountsResolved {
+            result.containers = incoming.containers
+            result.images = incoming.images
+            result.volumes = incoming.volumes
+            result.networks = incoming.networks
+            result.stacks = incoming.stacks
+            result.containersSize = incoming.containersSize
+            result.buildCacheSize = incoming.buildCacheSize
+            result.loading = incoming.loading
+        }
+        return result
     }
 
     var needsAttention: Bool {
@@ -996,7 +1075,8 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
         stacks: StackSummary = .init(),
         containersSize: Double = 0,
         buildCacheSize: Double = 0,
-        metrics: HostMetrics = .init()
+        metrics: HostMetrics = .init(),
+        loading: LoadingFlags? = nil
     ) {
         self.id = id
         self.name = name
@@ -1012,6 +1092,7 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
         self.containersSize = containersSize
         self.buildCacheSize = buildCacheSize
         self.metrics = metrics
+        self.loading = loading
     }
 
     init(from decoder: Decoder) throws {
@@ -1046,6 +1127,7 @@ struct DashboardEnvironmentStats: Identifiable, Decodable, Hashable, Sendable {
             ?? (try? c.decode(Int.self, forKey: FlexKey("buildCacheSize"))).map { Double($0) }
             ?? 0
         metrics = (try? c.decode(HostMetrics.self, forKey: FlexKey("metrics"))) ?? .init()
+        loading = try? c.decode(LoadingFlags.self, forKey: FlexKey("loading"))
     }
 }
 
